@@ -56,7 +56,11 @@ export default async function HomePage({
     deliver: can(actor, "trips.view"),
     collect: seesParties,
   };
-  const needsSetup = !practice && (!setup.hasTruck || !setup.hasParty || !settings.businessName);
+  // First-run setup and the tour are the admin's (business settings, trucks, the practice desk).
+  const needsSetup =
+    can(actor, "users.manage") &&
+    !practice &&
+    (!setup.hasTruck || !setup.hasParty || !settings.businessName);
 
   const office = (
     [

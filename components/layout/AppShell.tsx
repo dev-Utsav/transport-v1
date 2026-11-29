@@ -98,7 +98,7 @@ export function AppShell({
       </aside>
 
       <div className="min-w-0">
-        {isPractice ? <PracticeBanner t={t} /> : null}
+        {isPractice ? <PracticeBanner t={t} canReset={permissions.has("users.manage")} /> : null}
         <header
           data-chrome
           className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-rule bg-paper/95 px-4 py-2.5 backdrop-blur lg:hidden"
@@ -119,7 +119,8 @@ export function AppShell({
         >
           {children}
         </main>
-        <TourHost t={t.tour} isPractice={isPractice} />
+        {/* The tour is admin only (server/actions/practice.ts). */}
+        <TourHost t={t.tour} isPractice={isPractice && permissions.has("users.manage")} />
         <NavTrail />
 
         <nav
@@ -189,7 +190,7 @@ function Mark() {
 }
 
 /** Always visible on the practice desk, so sample data is never mistaken for real records. */
-function PracticeBanner({ t }: { t: Strings }) {
+function PracticeBanner({ t, canReset }: { t: Strings; canReset: boolean }) {
   return (
     <div
       data-chrome
@@ -197,11 +198,13 @@ function PracticeBanner({ t }: { t: Strings }) {
     >
       <span className="font-semibold">{t.practice.banner}</span>
       <span className="ml-auto flex gap-2">
-        <form action={resetPractice}>
-          <button className="min-h-9 rounded-field px-3 font-semibold underline underline-offset-2">
-            {t.practice.reset}
-          </button>
-        </form>
+        {canReset ? (
+          <form action={resetPractice}>
+            <button className="min-h-9 rounded-field px-3 font-semibold underline underline-offset-2">
+              {t.practice.reset}
+            </button>
+          </form>
+        ) : null}
         <form action={leavePractice}>
           <button className="min-h-9 rounded-field bg-part px-3 font-semibold text-card">
             {t.practice.leave}

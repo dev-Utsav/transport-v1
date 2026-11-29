@@ -69,8 +69,12 @@ test("everyone has Settings with Change password, and only their own sections", 
     await expect(page.locator('a[href="/settings"]').first()).toBeAttached();
     const change = page.locator('main a[href="/account/password"]');
     await expect(change, login).toBeVisible();
+    // The tour walks every module, so only the admin is offered it.
+    await expect(page.getByRole("button", { name: /take the tour/i }), login).toHaveCount(
+      login === "admin" ? 1 : 0,
+    );
     if (login === "ramesh" || login === "kishan") {
-      // A driver or helper sees language, the tour and their password: no office sections.
+      // A driver or helper sees language and their password: no office sections.
       await expect(page.getByRole("heading", { name: "Business details" })).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "Users and roles" })).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "Backup" })).toHaveCount(0);

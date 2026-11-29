@@ -33,8 +33,8 @@ export default async function SettingsPage({
 }: {
   searchParams: Promise<{ saved?: string; practice?: string }>;
 }) {
-  // Everyone signed in: language, the tour and their own password. Each office section below
-  // shows only with its permission, and loads its data only then.
+  // Everyone signed in: language and their own password. The tour and each office section below
+  // show only with their permission (the tour walks every module: admin only), data loaded only then.
   const actor = await requireAccess();
   const show = {
     business: can(actor, "settings.manage"),
@@ -54,7 +54,7 @@ export default async function SettingsPage({
       <Saved show={saved === "1"} label={t.common.saved} />
       <PageHead title={t.settings.title} />
       <div className="grid max-w-2xl gap-10">
-        <TourEntry t={t} from="/settings" failed={practice === "failed"} />
+        {show.users ? <TourEntry t={t} from="/settings" failed={practice === "failed"} /> : null}
 
         <Section title={t.common.language}>
           <div className="max-w-xs">

@@ -17,8 +17,8 @@ import { signInWithPermissions } from "@/tests/fixtures/factories";
  * Every server action, posted directly (as a crafted request would, past any hidden button) by
  * a login holding EVERY permission except the ones the action checks: refused, nothing written.
  * Once an admin can mix permissions freely (Settings → Roles), this is what proves one role can't
- * reach another's work. Signing in / out, the language and the practice desk are open to any
- * signed-in person by design.
+ * reach another's work. Signing in / out, the language and leaving the practice desk are open to
+ * any signed-in person by design (opening it, and the tour, are the admin's).
  */
 const OPEN = new Set(["login", "setupFirstAdmin", "logout", "setLang", "changePassword"]);
 
@@ -35,7 +35,7 @@ function actionsWithChecks(): Checked[] {
       const needs = [...call.matchAll(/"([a-z]+\.[a-z]+)"/g)].flatMap(([, k]) =>
         k && isPermission(k) ? [k] : [],
       );
-      // assertCan() with no key: any signed-in person (the practice desk).
+      // assertCan() with no key: any signed-in person (leaving the practice desk).
       if (needs.length === 0) continue;
       out.push({ file: file.replace(/\.ts$/, ""), name, needs });
     }
@@ -267,9 +267,9 @@ describe("without 'See all trips', every trip action works only on their own tri
     expect(
       await outcome(() => saveTrip(EMPTY_FORM, f.form({ ...fields, driverId: other.id }))),
     ).toBe("denied");
-    expect(
-      await outcome(() => saveTrip(EMPTY_FORM, f.form({ ...fields, driverId: "" }))),
-    ).toBe("denied");
+    expect(await outcome(() => saveTrip(EMPTY_FORM, f.form({ ...fields, driverId: "" })))).toBe(
+      "denied",
+    );
     const out = await f.run(() => saveTrip(EMPTY_FORM, f.form({ ...fields, driverId: me.id })));
     expect(out).toMatchObject({ redirect: expect.stringMatching(/^\/trips\/\d+\?saved=1$/) });
   });
