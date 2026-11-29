@@ -8,13 +8,14 @@ import { z } from "zod";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { SESSION_COOKIE, SESSION_DAYS, signSession, timingSafeEqual } from "@/lib/session";
 import { logChange } from "@/server/audit";
-import { getActor, secret } from "@/server/auth";
+import { getActor, secret, sessionUserId } from "@/server/auth";
 import { getRealDb } from "@/server/db";
 import { roles, userRoles, users } from "@/server/db/schema";
 import { env } from "@/server/env";
 import { guardSession } from "@/server/guard";
 import type { Failed } from "@/server/guard";
 import { LANG_COOKIE } from "@/server/lang";
+import { logSecurity } from "@/server/security-log";
 
 /** `failure` + `ref`: the save itself failed (database), shown like any other form's failure. */
 type MayFail = Partial<Failed>;
@@ -85,20 +86,42 @@ async function signIn(formData: FormData): Promise<LoginState> {
     isRateLimited(`ip:${ip}`, now, 30) ||
     isRateLimited(`login:${ip}:${login.toLowerCase()}`, now)
   ) {
+    await logSecurity("login_failed", {
+      actorId: null,
+      info: { login: login.slice(0, 40), reason: "tooMany" },
+    });
     return { error: "tooMany" };
   }
   const password = String(formData.get("password") ?? "");
   // No real password is this long (the limit is 200); don't spend scrypt time on a 2 MB one.
-  if (password.length > 200 || login.length > 40) return { error: "wrong" };
+  if (password.length > 200 || login.length > 40) {
+    await logSecurity("login_failed", {
+      actorId: null,
+      info: { login: login.slice(0, 40), reason: "tooLong" },
+    });
+    return { error: "wrong" };
+  }
   const db = await getRealDb();
   const [user] = await db
     .select()
     .from(users)
     .where(eq(sql`lower(${users.login})`, login.toLowerCase()));
   const ok = await verifyPassword(password, user?.passwordHash ?? (await DUMMY_HASH));
-  if (!user || !ok || !user.isActive) return { error: "wrong" };
+  if (!user || !ok || !user.isActive) {
+    // Recorded with the name tried (never the password), and the user it matched, if any.
+    await logSecurity("login_failed", {
+      actorId: null,
+      entityId: user?.id ?? 0,
+      info: {
+        login: login.slice(0, 40),
+        reason: !user ? "unknownLogin" : !ok ? "wrongPassword" : "switchedOff",
+      },
+    });
+    return { error: "wrong" };
+  }
 
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+  await logSecurity("login", { actorId: user.id });
   await startSession(user);
   redirect(
     user.mustChangePassword ? "/account/password" : nextPath.parse(formData.get("next")),
@@ -198,6 +221,8 @@ async function saveNewPassword(formData: FormData): Promise<PasswordState> {
 }
 
 export async function logout(): Promise<void> {
+  const userId = await sessionUserId();
+  if (userId) await logSecurity("logout", { actorId: userId });
   (await cookies()).delete(SESSION_COOKIE);
   redirect("/login", RedirectType.replace);
 }

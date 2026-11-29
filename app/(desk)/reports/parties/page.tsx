@@ -10,7 +10,7 @@ import { ShareBar } from "@/components/ui/ShareBar";
 import { fill } from "@/content/strings";
 import { istDay, shiftDay } from "@/lib/dates";
 import { REPORT_WINDOWS, windowDays } from "@/lib/score";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { partyScorecard } from "@/server/queries/performance";
 
@@ -22,14 +22,24 @@ export default async function PartyScorecardPage({
 }: {
   searchParams: Promise<{ days?: string }>;
 }) {
-  await requireAccess("reports.view", "parties.view");
+  const actor = await requireAccess("reports.view", "parties.view");
   const days = windowDays((await searchParams).days);
   const today = istDay();
   const [t, rows] = await Promise.all([getT(), partyScorecard(shiftDay(today, -days + 1), today)]);
   const r = t.reports;
+  const seesParties = can(actor, "parties.view");
   return (
     <>
-      <PageHead back={{ href: "/reports", label: r.title }} title={r.parties} sub={r.partiesHelp} />
+      <PageHead
+        // Opened with parties.view alone, the way back is the parties list, not Reports.
+        back={
+          can(actor, "reports.view")
+            ? { href: "/reports", label: r.title }
+            : { href: "/vendors", label: t.vendors.title }
+        }
+        title={r.parties}
+        sub={r.partiesHelp}
+      />
       <div className="grid gap-5">
         <Segmented
           label={r.period}
@@ -43,10 +53,7 @@ export default async function PartyScorecardPage({
           <ol className="grid gap-3">
             {rows.map((p, i) => (
               <li key={p.id}>
-                <IntentLink
-                  href={`/vendors/${p.id}`}
-                  className="grid gap-3 rounded-card bg-card p-4 ring-1 ring-rule hover:ring-rule-strong sm:p-5"
-                >
+                <PartyCard href={seesParties ? `/vendors/${p.id}` : null}>
                   <span className="flex items-start justify-between gap-3">
                     <span className="min-w-0">
                       <span className="text-[13px] font-semibold text-ink-2">#{i + 1}</span>
@@ -72,7 +79,7 @@ export default async function PartyScorecardPage({
                       </span>
                     ) : null}
                   </span>
-                </IntentLink>
+                </PartyCard>
               </li>
             ))}
           </ol>
@@ -99,5 +106,18 @@ function Part({ label, value, neutral }: { label: string; value: number; neutral
         label={`${Math.round(value * 100)}%`}
       />
     </span>
+  );
+}
+
+const CARD = "grid gap-3 rounded-card bg-card p-4 ring-1 ring-rule sm:p-5";
+
+/** A party's card: a link to the party for those who may open it, else just the card. */
+function PartyCard({ href, children }: { href: string | null; children: React.ReactNode }) {
+  return href ? (
+    <IntentLink href={href} className={`${CARD} hover:ring-rule-strong`}>
+      {children}
+    </IntentLink>
+  ) : (
+    <div className={CARD}>{children}</div>
   );
 }

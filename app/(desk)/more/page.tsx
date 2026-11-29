@@ -19,12 +19,10 @@ export default async function MorePage({
 }) {
   const actor = await requireAccess();
   const [t, { practice }] = await Promise.all([getT(), searchParams]);
-  const items = [
-    ...allowedNav(mainNav(t), actor.permissions).filter(
-      (i) => !["/", "/trips", "/vendors"].includes(i.href),
-    ),
-    { href: "/account/password", label: t.settings.account, icon: "settings" as const, need: [] },
-  ];
+  // Settings is in the list for everyone; Change password lives there.
+  const items = allowedNav(mainNav(t), actor.permissions).filter(
+    (i) => !["/", "/trips", "/vendors"].includes(i.href),
+  );
   return (
     <>
       <PageHead title={t.nav.more} />

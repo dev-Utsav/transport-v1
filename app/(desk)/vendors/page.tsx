@@ -7,7 +7,7 @@ import { ButtonLink } from "@/components/ui/Button";
 import { PageHead } from "@/components/ui/PageHead";
 import { Pill } from "@/components/ui/Pill";
 import { Empty, RowList, RowLink } from "@/components/ui/Rows";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { listVendorBalances } from "@/server/queries/vendors";
 
@@ -18,7 +18,7 @@ export default async function VendorsPage({
 }: {
   searchParams: Promise<{ q?: string; due?: string }>;
 }) {
-  await requireAccess("parties.view");
+  const actor = await requireAccess("parties.view");
   const { q = "", due } = await searchParams;
   const dueOnly = due === "1";
   const [t, rows] = await Promise.all([getT(), listVendorBalances({ q, dueOnly })]);
@@ -38,9 +38,11 @@ export default async function VendorsPage({
             <ButtonLink href="/vendors/reminders" variant="secondary" icon="bell">
               {t.vendors.reminders}
             </ButtonLink>
-            <ButtonLink href="/vendors/new" icon="plus">
-              {t.vendors.new}
-            </ButtonLink>
+            {can(actor, "parties.manage") ? (
+              <ButtonLink href="/vendors/new" icon="plus">
+                {t.vendors.new}
+              </ButtonLink>
+            ) : null}
           </>
         }
       />

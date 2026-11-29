@@ -2,6 +2,96 @@
 
 Newest entry at the top. Rules: `../CLAUDE.md`. Client brief: `Transport Management System Feature Document.docx` (this folder).
 
+## 2026-11-29: "← Back" after giving advances went to the wrong screen (branch `feat/role-permissions`)
+
+- **Seen (Utsav):** giving an advance, then another, then "← Back": it went to the previous advance screen instead of the main one.
+- **Reproduced (browser):** Salary → a person → Give advance → save (back on the person) → again → Back said "Advances" and stayed on the same person. The trail itself was right (previous = Salary). Two faults in `BackLink`:
+  1. It read the trail while the new page rendered, before `NavTrail` recorded that page, and never re-read it, so it showed the screen one step older.
+  2. It called `router.back()`, assuming browser history matches the trail. Each save replaces the advance form with the person's page, so history held that page three times and Back landed on a copy of the same page.
+- **Fix:** `BackLink` opens the trail's previous screen by its address (`router.push`, with its query: the month or filter kept). Its label subscribes to trail changes (`subscribeTrail`, a window event from `recordVisit`). The quick-entry advances screen was already right; it's covered too.
+- **Same bug on other screens (Utsav asked to check all):** `tests/end-to-end/back-link.spec.ts` now saves twice, then presses Back, in 10 flows. On the old `BackLink`, 8 failed:
+  - Salary → person → Give advance (Back said "Advances");
+  - Parties → party → Record payment, and → Edit (both said the party itself);
+  - Challans → challan → Edit; Trips → trip → Edit; Salary → person → Edit staff;
+  - Settings → Users → user (said "Admin"); Settings → Trucks → edit (said "Trucks").
+  - Already right: quick advances, Settings → Roles → role (saves on the same screen). List screens (Expenses, Challans…) have no Back link, so nothing to check there.
+  - With the fix: all 10 pass on phone and desktop.
+- `BackLink` carries `data-back` (a test hook).
+- **Checks:** `pnpm check` green (277). Full E2E 233 passed, 1 failed: `tour.spec.ts` "paused … on Resume the tour follows the screen" on phone (tour stayed on "receiver", expected "next1"). It passed in 2 of 2 repeats of the tour spec on phone, and a different tour test flaked on phone earlier today. **Open:** a timing flake in the tour on phone, to fix separately (not related to Back).
+- **Note:** while reproducing, a local server shared `.data/e2e` with a running E2E suite. That run was stopped and redone clean: never point a second server at `.data/e2e` while `pnpm test:e2e` runs.
+
+## 2026-11-29: Settings for everyone, with Change password (branch `feat/role-permissions`)
+
+- **Asked (Utsav):** every person has a Change password section in Settings, whatever their role.
+- **Before:** `/settings` needed one of `settings.manage`, `masters.manage`, `users.manage` or `backup.download`, so drivers and helpers got 404, and the menu hid it. Change password was only in More as "Account".
+- **Now:**
+  - `/settings` opens for everyone signed in, with language, the tour and Change password.
+  - Each office section shows only with its permission: business details (`settings.manage`, whose data is now loaded only then), trucks and drivers, users and roles, backup.
+  - Settings is in the sidebar and in More for everyone. More's separate "Account" item is gone (it was the same link).
+- **Tests:** `roles.spec.ts` "everyone has Settings with Change password, and only their own sections" (admin, neha, ramesh, kishan: 200, link visible and working; driver and helper see no office section or `/settings/*` link). The access table now lists `/settings` as open to all; the permission matrix checks it per permission.
+- The E2E sign-in helpers (`access-table.ts`, `roles.spec.ts`) wait out the app's 5-a-minute sign-in limit once instead of failing on it: the suite signs the same demo logins in more often now.
+
+## 2026-11-29: the change history becomes a security record (branch `feat/role-permissions`)
+
+- **Asked (Utsav):** improve `audit_log`: request details, proper before/after. Plan: `docs/superpowers/plans/2026-11-29-audit-log.md`.
+- **Found:** the 42 `logChange` calls each picked their own shape. A user edit logged the new roles but not the old ones; a cancelled payment had no "before"; secrets stayed out only because each call happened to pick safe fields. Sign-ins and refused attempts weren't recorded. Nothing stopped an edit or delete of history rows.
+- **Built:**
+  - **Only what changed** (`lib/audit-diff.ts`, used by `logChange`):
+    - `{field: old}` / `{field: new}`; a new record whole, a cancelled one as it was.
+    - Always removed: `passwordHash`, `sessionVersion`, `data` (photo bytes); also `createdAt`. Dates as text, other bytes as `[binary]`.
+    - Call sites unchanged. The History panel reads diffs and old full rows alike.
+  - **Where from:** new columns `ip` (first `x-forwarded-for` hop), `user_agent` (200 chars), `request_id` (`x-vercel-id`, matches the Vercel log), `desk` (real / practice). Read in `server/request-context.ts`.
+  - **Security events** (`server/security-log.ts`), always in the real database, never failing the request:
+    - `login`, `login_failed` (the name tried and why: unknown login, wrong password, switched off, too many; never the password), `logout`;
+    - `denied` from `requireAccess` (page), `assertCan` (action), `apiDenied` (API), and the row checks via the new `refuse(actor, info)`.
+    - Refusals raised inside a transaction are written just after it rolls back (`logSecurityLater` + `waitUntil`): on PGlite, waiting inside would never finish.
+  - **Append-only:** migration `drizzle/0003_audit_context.sql` (additive). A trigger refuses UPDATE / DELETE / TRUNCATE on `audit_log`, except the practice desk's reset, which sets `transport.audit_purge = 'practice'` for its own transaction (`resetSample`).
+  - **Fixed calls:** a user edit now records the roles before and after; a payment cancelled with its challan records `isCancelled: false` before.
+- **Tests:**
+  - `tests/unit/audit-diff.test.ts` (9).
+  - `tests/integrated/audit.test.ts` (7): diff + IP + desk; role change both ways; no hash; update / delete / truncate refused; practice reset still clears and the setting ends with it; failed and successful sign-in, sign-out; a refusal recorded, also one raised inside a transaction.
+  - `action-access.test.ts` now also asserts each refused action records exactly one `denied` row and nothing else. `pnpm check` green (277). Full E2E: 214 passed, 0 failed (roles.spec's sign-in helper now waits out the app's 5-a-minute limit once instead of failing on it).
+- **Verified on staging Postgres** (one transaction on a scratch copy of the table, rolled back; nothing left behind): the 0003 SQL runs, update / delete / truncate are refused, the practice purge deletes.
+- **To deploy:** the migration runs with the production workflow (still blocked on the Vercel token, see above) or `pnpm db:migrate` by hand.
+- **Open points (client):**
+  - How long to keep IP and device details (personal data under the DPDP Act 2023). With an append-only table, a retention purge needs its own privileged path.
+  - A screen to read sign-in history and refused attempts (Settings → Security) if the client wants it; today it's in the table and the backup.
+  - Grows with refused page visits: watch the size once there are many users.
+
+## 2026-11-29: Settings → Roles: the admin sets each role's permissions; access proven per permission (branch `feat/role-permissions`)
+
+- **Asked (Utsav):** the admin assigns permissions per role (not per person), grouped by the sidebar modules, and a grant or revoke applies at once. "Absolute no security leakage": one role must not reach another's screens or data by URL.
+- **Design:** `docs/superpowers/specs/2026-11-29-role-permissions-design.md`; plan: `docs/superpowers/plans/2026-11-29-role-permissions.md`. No migration: the existing 29 keys, grouped by module (`PERMISSION_GROUPS`, `lib/access.ts`).
+- **Built:**
+  - Settings → Users and roles → "Roles and permissions" (`/settings/roles`, `/settings/roles/[id]`, `users.manage`): one checkbox per permission, a fieldset per module, works without JS.
+  - Admin is read-only ("always every permission"). `users.manage` is never offered and is refused if posted (`ADMIN_ONLY`).
+  - `saveRolePermissions` (`server/actions/roles.ts`): locks the role row, replaces its rows and audits before/after in one transaction.
+  - It stores each action with the View its screens need (`completeGrant`, `PERMISSION_REQUIRES`). Not the whole module's View: giving advances must not reveal salaries (corrects the spec).
+- **Applies at once:** `getActor` already reads permissions on every request. Proven in `tests/integrated/role-permissions.test.ts` (a revoke refuses the driver's very next request, with no new cookie) and in E2E (ramesh's trips go 404 on his next load after a revoke, then back after the grant).
+- **Proof, per permission (new):**
+  - `tests/integrated/action-access.test.ts`: every server action is posted directly, once by a login holding every *other* permission and once by a login with none: refused, nothing written (58 actions × 2).
+  - `tests/end-to-end/permission-matrix.spec.ts` (Playwright project `permissions`, runs last): for each grantable permission alone, plus two pairs, the Helper role is saved through the real screen.
+    - kishan's existing session must open exactly the URLs that grant allows (404 / 403 otherwise).
+    - No page he can open may link to a screen or file he can't.
+  - The route table moved to `tests/end-to-end/access-table.ts` (shared with `access-matrix.spec.ts`).
+- **Leaks found and fixed (each with a test that failed first):**
+  - **Change history** showed to anyone who could open a challan, expense or party: `audit.view` was checked nowhere. Now `historyOf` returns nothing without it. Office no longer sees it (default: admin only).
+  - **Drivers screen → salaried staff:** `toggleMaster` / `saveDriver` trusted the form's `kind` and id, so `masters.manage` could hide or rename office staff on salary. The row decides now (drivers only). `toggleMaster` also checked access only after reading the input.
+  - **"Only their own trips" ignored** by `saveTrip` (edit / create for another driver), `setTripStatus`, `loadOnTrip`, `unloadFromTrip` and the trip edit page. New `inTripScope(actor, driverId)` (`server/auth.ts`). Before, every default role holding those permissions also had `trips.all`.
+  - **Home:** the trucks list ignored trip scope and showed without `trips.view`. The work board counted every truck and read all party dues for everyone (`flowCounts` takes `driverId` and `withDues` now).
+  - **Other modules' data on a screen:** `/trips/new?challan=` showed any challan's destination without `challans.view`; a challan page listed the trucks being loaded without `trips.load`.
+  - **Controls and links shown without permission** (510 found by the matrix, 0 left):
+    - party, trip and challan links; Edit / Cancel / status correction; next-step buttons (load, deliver, collect, start trip);
+    - "New" buttons; CSV exports without `reports.export`; GST in Reports; GST → Settings; salary buttons;
+    - the logo / Home sending someone without trips to `/trips` (`landingPath`).
+- **Checks:** `pnpm check` green (261 tests). Full E2E 210 passed; the 2 failures were a phone tour flake (passes on re-run) and my new history test signing in as admin past the login rate limit (now uses the saved admin session); both pass on re-run. Role screens checked at 390 / 1440, en / hi, no overflow; the matrix saves roles with JS off.
+- **Open points (client):**
+  - Hindi wording of the permission labels (`rolesEditor` in `content/strings.hi.ts`).
+  - The role help on Users → Edit (`roleHelp`) still describes the *default* permissions; it can be wrong after an admin edits a role.
+  - Booking a challan onto a trip stays under "Book a challan" (the clerk picks any loading truck), also without trip permissions.
+  - The Salary person page shows the salary form to `salary.view` without `salary.manage` (the save is refused).
+  - Adding or renaming roles: later.
+
 ## 2026-11-29: Home, New challan, trips hang 300 s on live; the live desks move to node-postgres (`pg`) (branch `fix/transactions-session-errors`)
 
 - **Seen on live (Vercel logs, Utsav):** `/`, `/challans/new`, `/trips/1`, `/challans`, `/login` → "Task timed out after 300 seconds"; the same instances logged `[db] real desk ready in 58–166 ms`. Booking a challan still worked.

@@ -11,6 +11,7 @@ import { SESSION_COOKIE, sessionSecret, verifySession } from "@/lib/session";
 import { getRealDb } from "@/server/db";
 import { rolePermissions, roles, userRoles, users } from "@/server/db/schema";
 import { env } from "@/server/env";
+import { logSecurity, logSecurityLater } from "@/server/security-log";
 
 /** The signed-in person, as the database says right now. */
 export type Actor = {
@@ -84,7 +85,11 @@ export async function requireAccess(...anyOf: Permission[]): Promise<Actor> {
   const actor = await getActor();
   if (!actor) redirect("/login");
   if (actor.mustChangePassword) redirect("/account/password");
-  if (anyOf.length > 0 && !can(actor, ...anyOf)) notFound();
+  if (anyOf.length > 0 && !can(actor, ...anyOf)) {
+    // Recorded: someone opened (or typed) a screen their role doesn't include.
+    await logSecurity("denied", { actorId: actor.id, info: { need: anyOf, via: "page" } });
+    notFound();
+  }
   return actor;
 }
 
@@ -100,8 +105,20 @@ export class AccessError extends Error {
 export async function assertCan(...anyOf: Permission[]): Promise<Actor> {
   const actor = await getActor();
   if (!actor) throw new AccessError("signedOut");
-  if (anyOf.length > 0 && !can(actor, ...anyOf)) throw new AccessError("denied");
+  if (anyOf.length > 0 && !can(actor, ...anyOf)) {
+    return refuse(actor, { need: anyOf, via: "action" });
+  }
   return actor;
+}
+
+/**
+ * Refuses an action and records it: the permission check above, and the row checks actions make
+ * themselves (another driver's trip, a non-driver from the Drivers screen).
+ */
+export async function refuse(actor: Actor, info: Record<string, unknown>): Promise<never> {
+  // Not awaited: some checks run inside a transaction (see logSecurityLater).
+  logSecurityLater("denied", { actorId: actor.id, info });
+  throw new AccessError("denied");
 }
 
 /**
@@ -113,11 +130,22 @@ export function tripScope(actor: Actor): number | null {
   return actor.staffId ?? 0;
 }
 
+/**
+ * May this person act on a trip driven by `driverId`? Always with `trips.all`; otherwise only their
+ * own trip (a trip with no driver isn't theirs). Every trip action that takes a trip checks it, so
+ * any permission an admin grants without "See all trips" stays on the person's own truck.
+ */
+export function inTripScope(actor: Actor, driverId: number | null): boolean {
+  const scope = tripScope(actor);
+  return scope === null || (driverId !== null && driverId === scope);
+}
+
 /** API routes: a 401 / 403 response to return, or null when allowed. */
 export async function apiDenied(...anyOf: Permission[]): Promise<Response | null> {
   const actor = await getActor();
   if (!actor) return Response.json({ error: "Not signed in" }, { status: 401 });
   if (anyOf.length > 0 && !can(actor, ...anyOf)) {
+    await logSecurity("denied", { actorId: actor.id, info: { need: anyOf, via: "api" } });
     return Response.json({ error: "Not allowed" }, { status: 403 });
   }
   return null;

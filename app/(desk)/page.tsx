@@ -13,8 +13,8 @@ import { Section } from "@/components/ui/PageHead";
 import { RowList } from "@/components/ui/Rows";
 import { formatDayFull, istDay, shiftDay } from "@/lib/dates";
 import { PAY_MODES } from "@/lib/types";
-import type { Permission } from "@/lib/access";
-import { can, requireAccess } from "@/server/auth";
+import { landingPath, type Permission } from "@/lib/access";
+import { can, requireAccess, tripScope } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { isPracticeRequest } from "@/server/practice-flag";
 import { flowCounts, setupState } from "@/server/queries/flow";
@@ -30,7 +30,7 @@ export default async function HomePage({
 }) {
   const actor = await requireAccess();
   // The work board is the office's view of every parcel; a driver starts on their own trips.
-  if (!can(actor, "challans.view")) redirect("/trips");
+  if (!can(actor, "challans.view")) redirect(landingPath(actor.permissions));
   const today = istDay();
   const [t, settings, practice, { practice: practiceStart }] = await Promise.all([
     getT(),
@@ -42,9 +42,10 @@ export default async function HomePage({
   const seesMoney = can(actor, "reports.view");
   const seesParties = can(actor, "parties.view");
   const [counts, money, onRoad, overdue, setup] = await Promise.all([
-    flowCounts(today),
+    flowCounts(today, { driverId: tripScope(actor), withDues: seesParties }),
     seesMoney ? daySummary(today) : null,
-    listTrips("open"),
+    // The trucks list is trip data: only with trips.view (and listTrips keeps a driver's scope).
+    can(actor, "trips.view") ? listTrips("open", tripScope(actor)) : [],
     seesParties ? overdueVendors(shiftDay(today, -settings.reminderDays)) : [],
     setupState(),
   ]);

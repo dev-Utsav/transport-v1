@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, SYSTEM_ROLES, permissionSet } from "@/lib/access";
+import {
+  ADMIN_ONLY,
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSIONS,
+  PERMISSION_GROUPS,
+  SYSTEM_ROLES,
+  completeGrant,
+  isGrantable,
+  permissionSet,
+} from "@/lib/access";
 import { hashPassword, verifyPassword } from "@/lib/password";
 
 describe("access", () => {
@@ -34,6 +43,47 @@ describe("access", () => {
   });
 });
 
+describe("role editor model (Settings → Roles)", () => {
+  it("groups every permission under exactly one sidebar module", () => {
+    const grouped = PERMISSION_GROUPS.flatMap((g) => g.keys);
+    expect([...grouped].sort()).toEqual([...PERMISSIONS].sort());
+    expect(new Set(grouped).size).toBe(grouped.length);
+    expect(PERMISSION_GROUPS.map((g) => g.module)).toEqual([
+      "trips",
+      "challans",
+      "parties",
+      "expenses",
+      "salary",
+      "gst",
+      "reports",
+      "settings",
+    ]);
+  });
+
+  it("each default role already holds what its actions need", () => {
+    for (const role of SYSTEM_ROLES) {
+      const keys = [...DEFAULT_ROLE_PERMISSIONS[role]];
+      expect([...completeGrant(keys)].sort(), role).toEqual([...keys].sort());
+    }
+  });
+
+  it("adds the View an action's screens need", () => {
+    expect(completeGrant(["trips.deliver"])).toEqual(["trips.view", "trips.deliver"]);
+    expect(completeGrant(["payments.record"])).toEqual(["parties.view", "payments.record"]);
+    expect(completeGrant(["advances.cancel"])).toEqual(["advances.record", "advances.cancel"]);
+  });
+
+  it("never reveals salaries to someone who only gives advances", () => {
+    expect(completeGrant(["advances.record"])).toEqual(["advances.record"]);
+  });
+
+  it("keeps managing logins and roles with the admin", () => {
+    expect([...ADMIN_ONLY]).toEqual(["users.manage"]);
+    expect(isGrantable("users.manage")).toBe(false);
+    expect(isGrantable("trips.deliver")).toBe(true);
+  });
+});
+
 describe("password", () => {
   it("verifies its own hash and rejects others", async () => {
     const stored = await hashPassword("kadodara");
@@ -41,5 +91,17 @@ describe("password", () => {
     expect(await verifyPassword("kadodara", stored)).toBe(true);
     expect(await verifyPassword("Kadodara", stored)).toBe(false);
     expect(await verifyPassword("kadodara", "garbage")).toBe(false);
+  });
+});
+
+describe("role editor labels", () => {
+  it("every permission and module has a label in both languages", async () => {
+    const { en } = await import("@/content/strings.en");
+    const { hi } = await import("@/content/strings.hi");
+    const { PERMISSION_MODULES } = await import("@/lib/access");
+    for (const lang of [en, hi]) {
+      expect(Object.keys(lang.rolesEditor.keys).sort()).toEqual([...PERMISSIONS].sort());
+      expect(Object.keys(lang.rolesEditor.modules).sort()).toEqual([...PERMISSION_MODULES].sort());
+    }
   });
 });

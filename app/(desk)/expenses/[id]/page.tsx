@@ -10,7 +10,7 @@ import { Pill } from "@/components/ui/Pill";
 import { Facts } from "@/components/ui/Rows";
 import { categoryLabel } from "@/content/strings";
 import { formatDayFull } from "@/lib/dates";
-import { requireAccess } from "@/server/auth";
+import { can, inTripScope, requireAccess } from "@/server/auth";
 import { cancelExpense } from "@/server/actions/money";
 import { getT } from "@/server/lang";
 import { historyOf } from "@/server/queries/audit";
@@ -20,7 +20,7 @@ import { getTrip, truckOptions } from "@/server/queries/trips";
 export const metadata: Metadata = { title: "Expense" };
 
 export default async function ExpensePage({ params }: { params: Promise<{ id: string }> }) {
-  await requireAccess("expenses.view");
+  const actor = await requireAccess("expenses.view");
   const id = Number((await params).id);
   const [t, expense, history, trucks] = await Promise.all([
     getT(),
@@ -57,12 +57,14 @@ export default async function ExpensePage({ params }: { params: Promise<{ id: st
               },
               {
                 label: t.expenses.trip,
-                value: trip ? (
+                value: !trip ? (
+                  "—"
+                ) : can(actor, "trips.view") && inTripScope(actor, trip.driverId) ? (
                   <IntentLink href={`/trips/${trip.id}`} className="underline underline-offset-2">
                     {trip.fromPlace} → {trip.toPlace}
                   </IntentLink>
                 ) : (
-                  "—"
+                  `${trip.fromPlace} → ${trip.toPlace}`
                 ),
               },
               { label: t.common.note, value: expense.note || "—" },
@@ -87,7 +89,9 @@ export default async function ExpensePage({ params }: { params: Promise<{ id: st
           ) : null}
         </Card>
         <History t={t} rows={history} />
-        {expense.isCancelled ? null : <CancelEntry t={t} id={expense.id} action={cancelExpense} />}
+        {expense.isCancelled || !can(actor, "expenses.cancel") ? null : (
+          <CancelEntry t={t} id={expense.id} action={cancelExpense} />
+        )}
       </div>
     </>
   );

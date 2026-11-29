@@ -102,6 +102,7 @@ export async function getChallan(id: number) {
           toPlace: trips.toPlace,
           departOn: trips.departOn,
           status: trips.status,
+          driverId: trips.driverId,
         },
         truckNumber: trucks.number,
       })

@@ -11,22 +11,24 @@ import { PAY_MODES } from "@/lib/types";
 import { logChange } from "@/server/audit";
 import { getDb } from "@/server/db";
 import { challans, payments, trips } from "@/server/db/schema";
-import { assertCan, tripScope } from "@/server/auth";
+import { assertCan, inTripScope, refuse, tripScope } from "@/server/auth";
 import { refreshDesk } from "@/server/guard";
 
 /** Puts waiting parcels (booked, on no truck) on a truck that is still loading. */
 export async function loadOnTrip(formData: FormData): Promise<void> {
-  await assertCan("trips.load");
+  const actor = await assertCan("trips.load");
   const tripId = zf.id.parse(formData.get("tripId"));
   const ids = z.array(z.coerce.number().int().positive()).max(500).parse(formData.getAll("ids"));
   const db = await getDb();
   if (ids.length) {
     await db.transaction(async (tx) => {
       const [trip] = await tx
-        .select({ status: trips.status })
+        .select({ status: trips.status, driverId: trips.driverId })
         .from(trips)
         .where(eq(trips.id, tripId));
-      if (trip?.status !== "loading") return;
+      if (!trip) return;
+      if (!inTripScope(actor, trip.driverId)) await refuse(actor, { trip: tripId, via: "load" });
+      if (trip.status !== "loading") return;
       const loaded = await tx
         .update(challans)
         .set({ tripId, status: "loaded" })
@@ -56,17 +58,19 @@ export async function loadOnTrip(formData: FormData): Promise<void> {
 
 /** Takes a parcel back off a truck that hasn't left yet. */
 export async function unloadFromTrip(formData: FormData): Promise<void> {
-  await assertCan("trips.load");
+  const actor = await assertCan("trips.load");
   const id = zf.id.parse(formData.get("id"));
   const db = await getDb();
   let tripId: number | null = null;
   await db.transaction(async (tx) => {
     const [row] = await tx
-      .select({ tripId: challans.tripId, tripStatus: trips.status })
+      .select({ tripId: challans.tripId, tripStatus: trips.status, driverId: trips.driverId })
       .from(challans)
       .innerJoin(trips, eq(trips.id, challans.tripId))
       .where(eq(challans.id, id));
-    if (!row || row.tripStatus !== "loading") return;
+    if (!row) return;
+    if (!inTripScope(actor, row.driverId)) await refuse(actor, { challan: id, via: "unload" });
+    if (row.tripStatus !== "loading") return;
     tripId = row.tripId;
     await tx.update(challans).set({ tripId: null, status: "booked" }).where(eq(challans.id, id));
     await logChange(

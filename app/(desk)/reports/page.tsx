@@ -20,7 +20,7 @@ export default async function ReportsPage() {
     ...(can(actor, "salary.view")
       ? [{ href: "/salary/register", title: r.salaryRegister, help: r.salaryRegisterHelp }]
       : []),
-    { href: "/gst", title: t.gst.title, help: r.gstHelp },
+    ...(can(actor, "gst.view") ? [{ href: "/gst", title: t.gst.title, help: r.gstHelp }] : []),
   ];
   const people = [
     ...(can(actor, "parties.view")

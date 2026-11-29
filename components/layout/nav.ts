@@ -41,7 +41,8 @@ export function mainNav(t: Strings): NavItem[] {
       href: "/settings",
       label: t.nav.settings,
       icon: "settings",
-      need: ["settings.manage", "masters.manage", "users.manage", "backup.download"],
+      // Everyone: their password and language live here (office sections check their own).
+      need: [],
     },
   ];
 }

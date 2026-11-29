@@ -11,7 +11,7 @@ import { formatChallanNo } from "@/lib/challan-no";
 import { formatDay, formatMonth, istMonth, isMonth, shiftMonth } from "@/lib/dates";
 import { formatRate } from "@/lib/gst";
 import { formatMoney } from "@/lib/money";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { gstSummary } from "@/server/queries/reports";
 import { getSettings } from "@/server/settings";
@@ -23,7 +23,7 @@ export default async function GstPage({
 }: {
   searchParams: Promise<{ month?: string }>;
 }) {
-  await requireAccess("gst.view");
+  const actor = await requireAccess("gst.view");
   const { month: m = "" } = await searchParams;
   const thisMonth = istMonth();
   const month = isMonth(m) ? m : thisMonth;
@@ -33,15 +33,22 @@ export default async function GstPage({
       <PageHead
         title={t.gst.title}
         sub={t.gst.help}
-        actions={<ReportActions t={t} csvHref={`/api/export/gst?month=${month}`} />}
+        actions={
+          <ReportActions
+            t={t}
+            csvHref={can(actor, "reports.export") ? `/api/export/gst?month=${month}` : null}
+          />
+        }
       />
       <div className="grid gap-6">
         {settings.gstin ? null : (
           <p className="rounded-field bg-part-soft px-4 py-3 text-[15px] font-semibold text-part">
             {t.gst.noGstin}{" "}
-            <IntentLink href="/settings" className="underline">
-              {t.nav.settings}
-            </IntentLink>
+            {can(actor, "settings.manage") ? (
+              <IntentLink href="/settings" className="underline">
+                {t.nav.settings}
+              </IntentLink>
+            ) : null}
           </p>
         )}
         <PeriodNav

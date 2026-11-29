@@ -5,10 +5,19 @@ import { istDay } from "@/lib/dates";
 import type { Database } from "@/server/db";
 import { eq } from "drizzle-orm";
 
-import type { SystemRole } from "@/lib/access";
+import type { Permission, SystemRole } from "@/lib/access";
 import { hashPassword } from "@/lib/password";
 import { SESSION_COOKIE, sessionSecret, signSession } from "@/lib/session";
-import { roles, staff, trips, trucks, userRoles, users, vendors } from "@/server/db/schema";
+import {
+  rolePermissions,
+  roles,
+  staff,
+  trips,
+  trucks,
+  userRoles,
+  users,
+  vendors,
+} from "@/server/db/schema";
 import { cookieJar } from "@/tests/fixtures/signals";
 import { RedirectSignal } from "@/tests/fixtures/signals";
 
@@ -160,4 +169,40 @@ export async function signInAs(
     await signSession(secret, { userId: user.id, version: user.sessionVersion }),
   );
   return user;
+}
+
+/**
+ * Signs in as a new login whose only role (not a system role) holds exactly `keys`: the shape an
+ * admin's edits can produce, for the access matrices.
+ */
+export async function signInWithPermissions(
+  db: Database,
+  keys: readonly Permission[],
+  over: Partial<typeof users.$inferInsert> = {},
+) {
+  const n = next();
+  const [role] = await db.insert(roles).values({ name: `Custom ${n}` }).returning();
+  testHash ??= hashPassword(TEST_PASSWORD);
+  const [user] = await db
+    .insert(users)
+    .values({
+      name: `custom ${n}`,
+      login: `custom${n}`,
+      passwordHash: await testHash,
+      mustChangePassword: false,
+      ...over,
+    })
+    .returning();
+  if (!role || !user) throw new Error("custom role insert failed");
+  if (keys.length > 0) {
+    await db.insert(rolePermissions).values(keys.map((permissionKey) => ({ roleId: role.id, permissionKey })));
+  }
+  await db.insert(userRoles).values({ userId: user.id, roleId: role.id });
+  const secret = sessionSecret(undefined, "test");
+  if (!secret) throw new Error("no test secret");
+  cookieJar.set(
+    SESSION_COOKIE,
+    await signSession(secret, { userId: user.id, version: user.sessionVersion }),
+  );
+  return { user, roleId: role.id };
 }

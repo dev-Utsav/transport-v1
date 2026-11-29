@@ -9,7 +9,7 @@ import { SidebarToggle } from "@/components/layout/SidebarToggle";
 import { TourHost } from "@/components/tour/TourHost";
 import { Icon } from "@/components/ui/Icon";
 import type { Lang, Strings } from "@/content/strings";
-import type { Permission } from "@/lib/access";
+import { landingPath, type Permission } from "@/lib/access";
 import { leavePractice, resetPractice } from "@/server/actions/practice";
 import { logout } from "@/server/actions/session";
 
@@ -50,7 +50,7 @@ export function AppShell({
   const left = allowedNav(tabs.left, permissions);
   const right = allowedNav(tabs.right, permissions);
   const canBook = permissions.has("challans.book");
-  const home = permissions.has("challans.view") ? "/" : "/trips";
+  const home = landingPath(permissions);
   const title = businessName || t.app.name;
   return (
     // Compact menu: the checkbox in SidebarToggle narrows the first column (CSS :has, no JS needed).
@@ -86,7 +86,7 @@ export function AppShell({
           <form action={logout}>
             <button
               title={t.nav.logout}
-              className="flex min-h-11 w-full items-center gap-3 rounded-field px-3 group-has-[#sidebar-collapsed:checked]/shell:justify-center group-has-[#sidebar-collapsed:checked]/shell:gap-0 group-has-[#sidebar-collapsed:checked]/shell:px-0 text-[15px] font-semibold whitespace-nowrap text-ink-2 hover:bg-paper-deep hover:text-ink"
+              className="flex min-h-11 w-full items-center gap-3 rounded-field px-3 text-[15px] font-semibold whitespace-nowrap text-ink-2 group-has-[#sidebar-collapsed:checked]/shell:justify-center group-has-[#sidebar-collapsed:checked]/shell:gap-0 group-has-[#sidebar-collapsed:checked]/shell:px-0 hover:bg-paper-deep hover:text-ink"
             >
               <Icon name="logout" size={20} className="shrink-0" />
               <span className="group-has-[#sidebar-collapsed:checked]/shell:sr-only">

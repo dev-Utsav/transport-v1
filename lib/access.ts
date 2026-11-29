@@ -103,3 +103,96 @@ export function isSystemRole(value: string | null): value is SystemRole {
 export function permissionSet(keys: readonly string[]): ReadonlySet<Permission> {
   return new Set(keys.filter(isPermission));
 }
+
+/** The sidebar modules the role editor groups permissions under (Settings → Roles), in order. */
+export const PERMISSION_MODULES = [
+  "trips",
+  "challans",
+  "parties",
+  "expenses",
+  "salary",
+  "gst",
+  "reports",
+  "settings",
+] as const;
+export type PermissionModule = (typeof PERMISSION_MODULES)[number];
+
+/** Every permission under exactly one module (tests/unit/access.test.ts checks it). */
+export const PERMISSION_GROUPS = [
+  {
+    module: "trips",
+    keys: ["trips.view", "trips.all", "trips.manage", "trips.load", "trips.advance", "trips.deliver"],
+  },
+  { module: "challans", keys: ["challans.view", "challans.book", "challans.edit", "challans.cancel"] },
+  {
+    module: "parties",
+    keys: ["parties.view", "parties.manage", "payments.record", "payments.cancel"],
+  },
+  { module: "expenses", keys: ["expenses.view", "expenses.record", "expenses.cancel"] },
+  { module: "salary", keys: ["salary.view", "salary.manage", "advances.record", "advances.cancel"] },
+  { module: "gst", keys: ["gst.view"] },
+  { module: "reports", keys: ["reports.view", "reports.export"] },
+  {
+    module: "settings",
+    keys: ["masters.manage", "settings.manage", "backup.download", "audit.view", "users.manage"],
+  },
+] as const satisfies readonly { module: PermissionModule; keys: readonly Permission[] }[];
+
+/**
+ * The permission an action's screens can't work without: the list or detail page it starts from
+ * or comes back to. Saving a role adds it (completeGrant). Deliberately not "the module's View":
+ * giving advances (Office) must not reveal everyone's salary.
+ */
+export const PERMISSION_REQUIRES = {
+  "challans.book": "challans.view",
+  "challans.edit": "challans.view",
+  "challans.cancel": "challans.view",
+  "trips.all": "trips.view",
+  "trips.manage": "trips.view",
+  "trips.load": "trips.view",
+  "trips.advance": "trips.view",
+  "trips.deliver": "trips.view",
+  "parties.manage": "parties.view",
+  "payments.record": "parties.view",
+  "payments.cancel": "parties.view",
+  "expenses.record": "expenses.view",
+  "expenses.cancel": "expenses.view",
+  "salary.manage": "salary.view",
+  "advances.cancel": "advances.record",
+  "reports.export": "reports.view",
+} as const satisfies Partial<Record<Permission, Permission>>;
+
+/**
+ * Only the Admin role holds these. A role that could manage logins and roles could raise its own
+ * access and get around "always at least one active admin".
+ */
+export const ADMIN_ONLY = ["users.manage"] as const satisfies readonly Permission[];
+
+export function isGrantable(key: Permission): boolean {
+  const adminOnly: readonly Permission[] = ADMIN_ONLY;
+  return !adminOnly.includes(key);
+}
+
+function requiredBy(key: Permission): Permission | undefined {
+  const map: Partial<Record<Permission, Permission>> = PERMISSION_REQUIRES;
+  return map[key];
+}
+
+/** The keys plus every permission they need (transitively), once each, in PERMISSIONS order. */
+export function completeGrant(keys: readonly Permission[]): Permission[] {
+  const held = new Set<Permission>();
+  for (const key of keys) {
+    for (let k: Permission | undefined = key; k && !held.has(k); k = requiredBy(k)) held.add(k);
+  }
+  return PERMISSIONS.filter((p) => held.has(p));
+}
+
+/**
+ * Where a person starts: the work board when they see parcels, else their trips, else the menu.
+ * Home, the logo and sign-in all use it, so nobody is sent to a screen they can't open.
+ */
+export function landingPath(permissions: ReadonlySet<Permission>): "/" | "/trips" | "/more" {
+  if (permissions.has("challans.view")) return "/";
+  if (permissions.has("trips.view")) return "/trips";
+  return "/more";
+}

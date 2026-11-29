@@ -8,7 +8,7 @@ import { PeriodNav } from "@/components/ui/PeriodNav";
 import { Empty } from "@/components/ui/Rows";
 import { formatDay, formatMonth, istMonth, isMonth, shiftMonth } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { tripProfit } from "@/server/queries/reports";
 
@@ -19,7 +19,7 @@ export default async function TripProfitPage({
 }: {
   searchParams: Promise<{ month?: string }>;
 }) {
-  await requireAccess("reports.view");
+  const actor = await requireAccess("reports.view");
   const { month: m = "" } = await searchParams;
   const thisMonth = istMonth();
   const month = isMonth(m) ? m : thisMonth;
@@ -30,7 +30,12 @@ export default async function TripProfitPage({
       <PageHead
         back={{ href: "/reports", label: t.reports.title }}
         title={t.reports.tripProfit}
-        actions={<ReportActions t={t} csvHref={`/api/export/trip-profit?month=${month}`} />}
+        actions={
+          <ReportActions
+            t={t}
+            csvHref={can(actor, "reports.export") ? `/api/export/trip-profit?month=${month}` : null}
+          />
+        }
       />
       <div className="grid gap-6">
         <PeriodNav
@@ -54,9 +59,16 @@ export default async function TripProfitPage({
               key: r.id,
               cells: [
                 formatDay(r.departOn),
-                <IntentLink key="t" href={`/trips/${r.id}`} className="font-mono hover:underline">
-                  {r.truckNumber}
-                </IntentLink>,
+                // Every truck's trip: a link only for someone who may open any trip.
+                can(actor, "trips.view") && can(actor, "trips.all") ? (
+                  <IntentLink key="t" href={`/trips/${r.id}`} className="font-mono hover:underline">
+                    {r.truckNumber}
+                  </IntentLink>
+                ) : (
+                  <span key="t" className="font-mono">
+                    {r.truckNumber}
+                  </span>
+                ),
                 `${r.fromPlace} → ${r.toPlace}`,
                 <span key="f" className="num">
                   {formatMoney(r.freight)}

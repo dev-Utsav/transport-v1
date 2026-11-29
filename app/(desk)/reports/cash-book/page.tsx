@@ -9,7 +9,7 @@ import { Stats } from "@/components/ui/Stats";
 import { categoryLabel } from "@/content/strings";
 import { formatDayFull, istDay, isDay, shiftDay } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { cashBook } from "@/server/queries/reports";
 
@@ -20,7 +20,7 @@ export default async function CashBookPage({
 }: {
   searchParams: Promise<{ day?: string }>;
 }) {
-  await requireAccess("reports.view");
+  const actor = await requireAccess("reports.view");
   const { day: d = "" } = await searchParams;
   const today = istDay();
   const day = isDay(d) && d <= today ? d : today;
@@ -50,7 +50,12 @@ export default async function CashBookPage({
       <PageHead
         back={{ href: "/reports", label: t.reports.title }}
         title={t.reports.cashBook}
-        actions={<ReportActions t={t} csvHref={`/api/export/cash-book?day=${day}`} />}
+        actions={
+          <ReportActions
+            t={t}
+            csvHref={can(actor, "reports.export") ? `/api/export/cash-book?day=${day}` : null}
+          />
+        }
       />
       <div className="grid gap-6">
         <PeriodNav

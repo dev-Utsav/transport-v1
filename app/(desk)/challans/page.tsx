@@ -8,7 +8,7 @@ import { COLLECT_TONE, Pill } from "@/components/ui/Pill";
 import { Empty, RowList, RowLink } from "@/components/ui/Rows";
 import { formatChallanNo } from "@/lib/challan-no";
 import { formatDay, isDay } from "@/lib/dates";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { searchChallans } from "@/server/queries/challans";
 import { getSettings } from "@/server/settings";
@@ -20,7 +20,7 @@ export default async function ChallansPage({
 }: {
   searchParams: Promise<{ q?: string; day?: string }>;
 }) {
-  await requireAccess("challans.view");
+  const actor = await requireAccess("challans.view");
   const { q = "", day = "" } = await searchParams;
   const validDay = isDay(day) ? day : undefined;
   const [t, settings, rows] = await Promise.all([
@@ -33,9 +33,11 @@ export default async function ChallansPage({
       <PageHead
         title={t.challans.title}
         actions={
-          <ButtonLink href="/challans/new" icon="plus">
-            {t.challans.new}
-          </ButtonLink>
+          can(actor, "challans.book") ? (
+            <ButtonLink href="/challans/new" icon="plus">
+              {t.challans.new}
+            </ButtonLink>
+          ) : null
         }
       />
       <div className="grid gap-5">

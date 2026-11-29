@@ -17,7 +17,7 @@ import { formatDay } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { PAY_MODES } from "@/lib/types";
 import { waLink } from "@/lib/whatsapp";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { getPayment } from "@/server/queries/money";
 import { historyOf } from "@/server/queries/audit";
@@ -33,7 +33,7 @@ export default async function VendorPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ saved?: string; payment?: string }>;
 }) {
-  await requireAccess("parties.view");
+  const actor = await requireAccess("parties.view");
   const id = Number((await params).id);
   const [{ saved, payment: paymentParam }, t, settings, balance, history] = await Promise.all([
     searchParams,
@@ -46,6 +46,8 @@ export default async function VendorPage({
   const ledger = await vendorLedger(id, settings.challanPrefix);
   if (!ledger) notFound();
   const { vendor, rows } = ledger;
+  // Links and buttons only to what this person may open or do (their actions check again).
+  const seesChallans = can(actor, "challans.view");
   const payment = paymentParam ? await getPayment(Number(paymentParam)) : null;
   const receipt =
     payment && payment.vendorId === vendor.id && !payment.isCancelled
@@ -88,13 +90,15 @@ export default async function VendorPage({
           .join(" · ")}
         actions={
           <>
-            <ButtonLink
-              href={`/payments/new?vendor=${vendor.id}`}
-              icon="rupee"
-              data-tour="record-payment"
-            >
-              {t.payments.new}
-            </ButtonLink>
+            {can(actor, "payments.record") ? (
+              <ButtonLink
+                href={`/payments/new?vendor=${vendor.id}`}
+                icon="rupee"
+                data-tour="record-payment"
+              >
+                {t.payments.new}
+              </ButtonLink>
+            ) : null}
             {balance.balance > 0 && vendor.phone ? (
               <RemindButton
                 t={t}
@@ -125,14 +129,16 @@ export default async function VendorPage({
           title={t.vendors.ledger}
           action={
             <div className="flex gap-2" data-no-print>
-              <ButtonAnchor
-                href={`/api/export/ledger?vendor=${vendor.id}`}
-                variant="ghost"
-                icon="download"
-                className="min-h-11 px-3 text-[14px]"
-              >
-                {t.common.exportCsv}
-              </ButtonAnchor>
+              {can(actor, "reports.export") ? (
+                <ButtonAnchor
+                  href={`/api/export/ledger?vendor=${vendor.id}`}
+                  variant="ghost"
+                  icon="download"
+                  className="min-h-11 px-3 text-[14px]"
+                >
+                  {t.common.exportCsv}
+                </ButtonAnchor>
+              ) : null}
               <PrintButton label={t.common.print} variant="secondary" />
             </div>
           }
@@ -167,7 +173,7 @@ export default async function VendorPage({
                         {r.kind === "opening" ? "—" : formatDay(r.day)}
                       </span>
                       <span className="order-1 min-w-0 truncate text-[15px] font-semibold sm:order-none sm:font-normal">
-                        {r.href ? (
+                        {r.href && seesChallans ? (
                           <IntentLink href={r.href} className="underline-offset-2 hover:underline">
                             {label}
                           </IntentLink>
@@ -214,11 +220,13 @@ export default async function VendorPage({
           )}
         </Section>
 
-        <div className="flex flex-wrap gap-2" data-no-print>
-          <ButtonLink href={`/vendors/${vendor.id}/edit`} variant="secondary">
-            {t.common.edit}
-          </ButtonLink>
-        </div>
+        {can(actor, "parties.manage") ? (
+          <div className="flex flex-wrap gap-2" data-no-print>
+            <ButtonLink href={`/vendors/${vendor.id}/edit`} variant="secondary">
+              {t.common.edit}
+            </ButtonLink>
+          </div>
+        ) : null}
         <History t={t} rows={history} />
       </div>
     </>

@@ -6,6 +6,8 @@
 export type TrailEntry = { path: string; title: string };
 
 const KEY = "td_trail";
+/** Fired on window after each change, so "← Back" shows the right screen at once. */
+const CHANGED = "td-trail";
 const MAX = 30;
 const FORM = /\/(new|edit|password)$/;
 
@@ -46,6 +48,13 @@ export function recordVisit(entry: TrailEntry): void {
   } catch {
     // Private mode or storage full: Back falls back to its fixed link.
   }
+  window.dispatchEvent(new Event(CHANGED));
+}
+
+/** For useSyncExternalStore: re-read the trail whenever it changes. */
+export function subscribeTrail(onChange: () => void): () => void {
+  window.addEventListener(CHANGED, onChange);
+  return () => window.removeEventListener(CHANGED, onChange);
 }
 
 /** The screen before this one in this tab, if any. */

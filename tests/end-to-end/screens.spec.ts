@@ -42,6 +42,9 @@ const SCREENS = [
   "/settings/users",
   "/settings/users/new",
   "/settings/users/1",
+  "/settings/roles",
+  "/settings/roles/1",
+  "/settings/roles/2",
   "/account/password",
 ];
 
