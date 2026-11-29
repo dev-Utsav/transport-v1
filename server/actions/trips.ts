@@ -12,7 +12,7 @@ import type { ChallanStatus, TripStatus } from "@/lib/types";
 import { logChange } from "@/server/audit";
 import { getDb } from "@/server/db";
 import { challans, trips } from "@/server/db/schema";
-import { assertCan } from "@/server/auth";
+import { assertCan, inTripScope, refuse } from "@/server/auth";
 import { guardForm, refreshDesk } from "@/server/guard";
 
 const tripSchema = z
@@ -35,16 +35,21 @@ const tripSchema = z
 
 export async function saveTrip(_prev: FormState, formData: FormData): Promise<FormState> {
   return guardForm(formData, async () => {
-    await assertCan("trips.manage");
+    const actor = await assertCan("trips.manage");
     const values = formValues(formData);
     const parsed = tripSchema.safeParse(values);
     if (!parsed.success) return failed(parsed.error, values);
     const { id, challanId, ...data } = parsed.data;
+    // Without "See all trips", only their own trip, and it stays theirs.
+    if (!inTripScope(actor, data.driverId ?? null)) {
+      await refuse(actor, { driver: data.driverId ?? null, via: "saveTrip" });
+    }
     const db = await getDb();
     const savedId = await db.transaction(async (tx) => {
       if (id) {
         const [before] = await tx.select().from(trips).where(eq(trips.id, id));
         if (!before) throw new Error("Trip not found");
+        if (!inTripScope(actor, before.driverId)) await refuse(actor, { trip: id, via: "saveTrip" });
         const [after] = await tx.update(trips).set(data).where(eq(trips.id, id)).returning();
         await logChange(tx, "trip", id, "update", before, after);
         return id;
@@ -92,14 +97,16 @@ const CASCADE: Partial<Record<TripStatus, { to: ChallanStatus; from: ChallanStat
 };
 
 export async function setTripStatus(formData: FormData): Promise<void> {
-  await assertCan("trips.manage");
+  const actor = await assertCan("trips.manage");
   const { id, status } = z
     .object({ id: zf.id, status: z.enum(TRIP_STATUSES) })
     .parse({ id: formData.get("id"), status: formData.get("status") });
   const db = await getDb();
   await db.transaction(async (tx) => {
     const [before] = await tx.select().from(trips).where(eq(trips.id, id));
-    if (!before || before.status === status) return;
+    if (!before) return;
+    if (!inTripScope(actor, before.driverId)) await refuse(actor, { trip: id, via: "setTripStatus" });
+    if (before.status === status) return;
     // Arrival day stays as first marked; moving the trip back before arrival clears it.
     const arrivedOn =
       status === "arrived" || status === "closed" ? (before.arrivedOn ?? istDay()) : null;

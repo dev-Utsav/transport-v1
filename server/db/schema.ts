@@ -352,6 +352,19 @@ export const userRoles = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.roleId] }), index("user_roles_role_idx").on(t.roleId)],
 );
 
+export type AuditAction =
+  | "create"
+  | "update"
+  | "cancel"
+  | "login"
+  | "login_failed"
+  | "logout"
+  | "denied";
+
+/**
+ * The change history and security record. Append-only: a database trigger refuses UPDATE,
+ * DELETE and TRUNCATE (drizzle/0003), except the practice desk's own reset.
+ */
 export const auditLog = pgTable(
   "audit_log",
   {
@@ -360,10 +373,17 @@ export const auditLog = pgTable(
     actorId: integer("actor_id").references(() => users.id),
     entity: text("entity").notNull(),
     entityId: integer("entity_id").notNull(),
-    action: text("action").$type<"create" | "update" | "cancel">().notNull(),
+    // Record changes, plus security events (entity "session" / "access", server/audit.ts).
+    action: text("action").$type<AuditAction>().notNull(),
+    // Only the fields that changed (lib/audit-diff.ts); a new record whole. Never a secret.
     before: jsonb("before"),
     after: jsonb("after"),
     at: createdAt(),
+    // Where the request came from: first x-forwarded-for hop, browser (200 chars), Vercel id.
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    requestId: text("request_id"),
+    desk: text("desk").$type<"real" | "practice">().notNull().default("real"),
   },
   (t) => [
     index("audit_entity_idx").on(t.entity, t.entityId),

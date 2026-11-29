@@ -10,7 +10,7 @@ import { STAFF_ROLES, TRUCK_OWNERS } from "@/lib/types";
 import { logChange } from "@/server/audit";
 import { getDb } from "@/server/db";
 import { staff, trucks } from "@/server/db/schema";
-import { assertCan } from "@/server/auth";
+import { assertCan, refuse } from "@/server/auth";
 import { guardForm, refreshDesk } from "@/server/guard";
 
 const truckSchema = z.object({
@@ -69,7 +69,7 @@ export async function saveTruck(_prev: FormState, formData: FormData): Promise<F
 /** Settings → Drivers: a driver's name, phone and licence. New ones start off payroll. */
 export async function saveDriver(_prev: FormState, formData: FormData): Promise<FormState> {
   return guardForm(formData, async () => {
-    await assertCan("masters.manage");
+    const actor = await assertCan("masters.manage");
     const values = formValues(formData);
     const parsed = driverSchema.safeParse(values);
     if (!parsed.success) return failed(parsed.error, values);
@@ -78,6 +78,8 @@ export async function saveDriver(_prev: FormState, formData: FormData): Promise<
     await db.transaction(async (tx) => {
       if (id) {
         const [before] = await tx.select().from(staff).where(eq(staff.id, id));
+        // The row decides: this screen reaches drivers only, never staff on the Salary side.
+        if (before?.role !== "driver") await refuse(actor, { staff: id, via: "saveDriver" });
         const [after] = await tx.update(staff).set(data).where(eq(staff.id, id)).returning();
         await logChange(tx, "staff", id, "update", before, after);
         return;
@@ -124,6 +126,8 @@ const toggleTables = { truck: trucks, driver: staff, employee: staff } as const;
 
 /** Hide or show a truck or a staff member (driver / employee screens). Nothing is deleted. */
 export async function toggleMaster(formData: FormData): Promise<void> {
+  // Access before reading the input: someone with neither permission learns nothing from it.
+  const actor = await assertCan("salary.manage", "masters.manage");
   const { kind, id } = z
     .object({ kind: z.enum(["truck", "driver", "employee"]), id: zf.id })
     .parse({ kind: formData.get("kind"), id: formData.get("id") });
@@ -134,6 +138,11 @@ export async function toggleMaster(formData: FormData): Promise<void> {
   await db.transaction(async (tx) => {
     const [before] = await tx.select().from(table).where(eq(table.id, id));
     if (!before) return;
+    // The row decides, not the form's `kind`: the Drivers screen (masters.manage) reaches
+    // drivers only. Staff on salary belong to salary.manage (kind "employee").
+    if (kind === "driver" && !("role" in before && before.role === "driver")) {
+      await refuse(actor, { staff: id, via: "toggleMaster" });
+    }
     const [after] = await tx
       .update(table)
       .set({ isActive: !before.isActive })

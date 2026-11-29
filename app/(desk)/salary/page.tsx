@@ -9,7 +9,7 @@ import { Pill } from "@/components/ui/Pill";
 import { Empty, RowList, RowLink } from "@/components/ui/Rows";
 import { formatMonth, istMonth, isMonth, shiftMonth } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { salaryRegister } from "@/server/queries/salary";
 
@@ -20,7 +20,7 @@ export default async function SalaryPage({
 }: {
   searchParams: Promise<{ month?: string; saved?: string }>;
 }) {
-  await requireAccess("salary.view");
+  const actor = await requireAccess("salary.view");
   const { month: m = "", saved } = await searchParams;
   const thisMonth = istMonth();
   const month = isMonth(m) ? m : thisMonth;
@@ -38,22 +38,28 @@ export default async function SalaryPage({
         }
         actions={
           <>
-            <ButtonLink href="/salary/advances" variant="secondary" icon="rupee">
-              {t.salary.advances}
-            </ButtonLink>
+            {can(actor, "advances.record") ? (
+              <ButtonLink href="/salary/advances" variant="secondary" icon="rupee">
+                {t.salary.advances}
+              </ButtonLink>
+            ) : null}
             <ButtonLink href={`/salary/register?month=${month}`} variant="secondary" icon="print">
               {t.salary.register}
             </ButtonLink>
-            <ButtonAnchor
-              href={`/api/export/salary?month=${month}`}
-              variant="secondary"
-              icon="download"
-            >
-              {t.common.exportCsv}
-            </ButtonAnchor>
-            <ButtonLink href="/salary/staff/new" icon="plus">
-              {t.salary.newEmployee}
-            </ButtonLink>
+            {can(actor, "reports.export") ? (
+              <ButtonAnchor
+                href={`/api/export/salary?month=${month}`}
+                variant="secondary"
+                icon="download"
+              >
+                {t.common.exportCsv}
+              </ButtonAnchor>
+            ) : null}
+            {can(actor, "salary.manage") ? (
+              <ButtonLink href="/salary/staff/new" icon="plus">
+                {t.salary.newEmployee}
+              </ButtonLink>
+            ) : null}
           </>
         }
       />

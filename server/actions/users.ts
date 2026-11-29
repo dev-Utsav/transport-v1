@@ -100,11 +100,18 @@ export async function saveUser(_prev: FormState, formData: FormData): Promise<Fo
             .where(and(eq(userRoles.userId, id), eq(roles.key, "admin")));
           if (wasAdmin) return "lastAdmin";
         }
-        const [before] = await tx
+        const [row] = await tx
           .select({ name: users.name, login: users.login, staffId: users.staffId })
           .from(users)
           .where(eq(users.id, id));
-        if (!before) throw new Error("User not found");
+        if (!row) throw new Error("User not found");
+        // The roles held before, so the history shows a role change both ways.
+        const held = await tx
+          .select({ id: roles.id, key: roles.key })
+          .from(userRoles)
+          .innerJoin(roles, eq(roles.id, userRoles.roleId))
+          .where(eq(userRoles.userId, id));
+        const before = { ...row, roles: held.map((r) => r.key ?? `#${r.id}`).sort() };
         await tx.update(users).set(data).where(eq(users.id, id));
         await tx.delete(userRoles).where(eq(userRoles.userId, id));
         await tx
@@ -112,7 +119,7 @@ export async function saveUser(_prev: FormState, formData: FormData): Promise<Fo
           .values(roleIds.map((roleId) => ({ userId: id, roleId, grantedBy: actor.id })));
         await logChange(tx, "user", id, "update", before, {
           ...data,
-          roles: picked.map((r) => r.key),
+          roles: picked.map((r) => r.key ?? `#${r.id}`).sort(),
         });
         return id;
       }

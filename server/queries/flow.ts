@@ -10,9 +10,17 @@ import { listVendorBalances } from "@/server/queries/vendors";
 const live = eq(challans.isCancelled, false);
 const waiting = and(live, isNull(challans.tripId), eq(challans.status, "booked"));
 
-/** Numbers for the five steps on the work board, in one parallel batch. */
-export async function flowCounts(today: string) {
+/**
+ * Numbers for the five steps on the work board, in one parallel batch. Trip numbers follow the
+ * viewer's scope (`driverId`, from tripScope: null = every truck), and party dues are read only
+ * for someone who sees parties, so the board never counts what its viewer can't open.
+ */
+export async function flowCounts(
+  today: string,
+  { driverId, withDues }: { driverId: number | null; withDues: boolean },
+) {
   const db = await getDb();
+  const mine = driverId === null ? undefined : eq(trips.driverId, driverId);
   const [[booked], [wait], byStatus, firstLoading, dues] = await Promise.all([
     db
       .select({ n: countInt() })
@@ -25,15 +33,15 @@ export async function flowCounts(today: string) {
     db
       .select({ status: trips.status, n: countInt() })
       .from(trips)
-      .where(ne(trips.status, "closed"))
+      .where(and(ne(trips.status, "closed"), mine))
       .groupBy(trips.status),
     db
       .select({ id: trips.id })
       .from(trips)
-      .where(eq(trips.status, "loading"))
+      .where(and(eq(trips.status, "loading"), mine))
       .orderBy(asc(trips.departOn))
       .limit(1),
-    listVendorBalances({ dueOnly: true }),
+    withDues ? listVendorBalances({ dueOnly: true }) : [],
   ]);
   const trucksIn = (s: string) => byStatus.find((r) => r.status === s)?.n ?? 0;
   return {

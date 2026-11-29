@@ -22,7 +22,7 @@ import { formatRate } from "@/lib/gst";
 import { formatMoney } from "@/lib/money";
 import { CHALLAN_STATUSES } from "@/lib/types";
 import { waLink } from "@/lib/whatsapp";
-import { requireAccess } from "@/server/auth";
+import { can, inTripScope, requireAccess } from "@/server/auth";
 import { cancelChallan, setChallanStatus } from "@/server/actions/challans";
 import { getT } from "@/server/lang";
 import { historyOf } from "@/server/queries/audit";
@@ -39,7 +39,7 @@ export default async function ChallanPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ saved?: string }>;
 }) {
-  await requireAccess("challans.view");
+  const actor = await requireAccess("challans.view");
   const id = Number((await params).id);
   const [{ saved }, t, settings, data, history, loading] = await Promise.all([
     searchParams,
@@ -47,7 +47,8 @@ export default async function ChallanPage({
     getSettings(),
     getChallan(id),
     historyOf("challan", id),
-    loadingTrips(),
+    // Trucks being loaded are trip data: only for someone who loads.
+    can(actor, "trips.load") ? loadingTrips() : [],
   ]);
   if (!data) notFound();
   const next = challanNext({
@@ -63,6 +64,18 @@ export default async function ChallanPage({
     data.challan.toPlace,
   );
   const { challan: c, sender, receiver, trip, truckNumber } = data;
+  // Links and buttons only to what this person may open or do (their actions check again).
+  const seesParties = can(actor, "parties.view");
+  const seesTrip =
+    Boolean(trip?.id) && can(actor, "trips.view") && inTripScope(actor, trip?.driverId ?? null);
+  const may = {
+    load: can(actor, "trips.load"),
+    newTrip: can(actor, "trips.manage"),
+    openTrip: seesTrip,
+    deliver: can(actor, "trips.deliver"),
+    collect: can(actor, "payments.record"),
+  };
+  const edits = can(actor, "challans.edit");
   const no = formatChallanNo(c.no, settings.challanPrefix);
   const party = c.partyId === receiver.id ? receiver : sender;
   const shareText = [
@@ -132,6 +145,7 @@ export default async function ChallanPage({
           partyId={party.id}
           truckNumber={truckNumber}
           loading={trucksLoading}
+          may={may}
         />
         <Stats
           items={[
@@ -151,29 +165,35 @@ export default async function ChallanPage({
             items={[
               {
                 label: t.challans.sender,
-                value: (
+                value: seesParties ? (
                   <IntentLink
                     className="font-semibold underline-offset-2 hover:underline"
                     href={`/vendors/${sender.id}`}
                   >
                     {sender.name}
                   </IntentLink>
+                ) : (
+                  <span className="font-semibold">{sender.name}</span>
                 ),
               },
               {
                 label: t.challans.receiver,
-                value: (
+                value: seesParties ? (
                   <IntentLink
                     className="font-semibold underline-offset-2 hover:underline"
                     href={`/vendors/${receiver.id}`}
                   >
                     {receiver.name}
                   </IntentLink>
+                ) : (
+                  <span className="font-semibold">{receiver.name}</span>
                 ),
               },
               {
                 label: t.challans.trip,
-                value: trip?.id ? (
+                value: !trip?.id ? (
+                  t.challans.noTrip
+                ) : seesTrip ? (
                   <IntentLink
                     className="font-mono underline-offset-2 hover:underline"
                     href={`/trips/${trip.id}`}
@@ -181,7 +201,7 @@ export default async function ChallanPage({
                     {truckNumber}
                   </IntentLink>
                 ) : (
-                  t.challans.noTrip
+                  <span className="font-mono">{truckNumber}</span>
                 ),
               },
               { label: t.challans.packages, value: <span className="num">{c.packages}</span> },
@@ -204,9 +224,11 @@ export default async function ChallanPage({
           />
           {c.isCancelled ? null : (
             <div className="flex flex-wrap gap-2">
-              <ButtonLink href={`/challans/${c.id}/edit`} variant="secondary">
-                {t.common.edit}
-              </ButtonLink>
+              {edits ? (
+                <ButtonLink href={`/challans/${c.id}/edit`} variant="secondary">
+                  {t.common.edit}
+                </ButtonLink>
+              ) : null}
               {c.gstAmount > 0 ? (
                 <ButtonLink
                   href={`/challans/${c.id}/print?as=invoice`}
@@ -236,7 +258,7 @@ export default async function ChallanPage({
           </Section>
         ) : null}
 
-        {c.isCancelled ? null : (
+        {c.isCancelled || !edits ? null : (
           <details className="rounded-card px-4 ring-1 ring-rule open:pb-3 sm:px-5" data-no-print>
             <summary className="cursor-pointer text-[15px] font-semibold text-ink-2">
               {t.tripFlow.correct}
@@ -254,7 +276,9 @@ export default async function ChallanPage({
           </details>
         )}
         <History t={t} rows={history} />
-        {c.isCancelled ? null : <CancelEntry t={t} id={c.id} action={cancelChallan} />}
+        {c.isCancelled || !can(actor, "challans.cancel") ? null : (
+          <CancelEntry t={t} id={c.id} action={cancelChallan} />
+        )}
       </div>
     </>
   );

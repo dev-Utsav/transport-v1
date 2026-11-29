@@ -6,7 +6,7 @@ import { ButtonLink } from "@/components/ui/Button";
 import { PageHead } from "@/components/ui/PageHead";
 import { Empty } from "@/components/ui/Rows";
 import { istDay } from "@/lib/dates";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess, tripScope } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { getChallan, placeOptions } from "@/server/queries/challans";
 import { driverOptions, truckOptions } from "@/server/queries/trips";
@@ -18,9 +18,11 @@ export default async function NewTripPage({
 }: {
   searchParams: Promise<{ challan?: string }>;
 }) {
-  await requireAccess("trips.manage");
+  const actor = await requireAccess("trips.manage");
   const { challan } = await searchParams;
-  const challanId = Number(challan) || 0;
+  // "Start a new trip with it" comes from a challan's page; without challans.view, no challan.
+  const challanId = can(actor, "challans.view") ? Number(challan) || 0 : 0;
+  const scope = tripScope(actor);
   const [t, trucks, drivers, places, parcel] = await Promise.all([
     getT(),
     truckOptions(),
@@ -40,7 +42,9 @@ export default async function NewTripPage({
         <TripForm
           t={{ common: t.common, trips: t.trips }}
           trucks={trucks.map(({ id, number, type }) => ({ id, number, type }))}
-          drivers={drivers.map(({ id, name }) => ({ id, name }))}
+          drivers={drivers
+            .filter((d) => scope === null || d.id === scope)
+            .map(({ id, name }) => ({ id, name }))}
           places={places}
           initial={{
             fromPlace: "Kadodara",

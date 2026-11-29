@@ -37,6 +37,7 @@ export default defineConfig({
     {
       name: "phone",
       dependencies: ["setup"],
+      testIgnore: /permission-matrix/,
       use: {
         viewport: { width: 390, height: 844 },
         hasTouch: true,
@@ -46,10 +47,18 @@ export default defineConfig({
     {
       name: "desktop",
       dependencies: ["setup"],
+      testIgnore: /permission-matrix/,
       use: {
         viewport: { width: 1440, height: 900 },
         storageState: ".data/e2e-results/session.json",
       },
+    },
+    {
+      // Rewrites the Helper and Driver roles, so it runs alone after everything else.
+      name: "permissions",
+      dependencies: ["phone", "desktop"],
+      testMatch: /permission-matrix\.spec\.ts/,
+      use: { viewport: { width: 1440, height: 900 } },
     },
   ],
   webServer: remote

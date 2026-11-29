@@ -76,9 +76,11 @@ export default async function SalaryEntryPage({
                 {t.salary.slip}
               </ButtonLink>
             ) : null}
-            <ButtonLink href={`/salary/staff/${id}`} variant="secondary">
-              {t.common.edit}
-            </ButtonLink>
+            {can(actor, "salary.manage") ? (
+              <ButtonLink href={`/salary/staff/${id}`} variant="secondary">
+                {t.common.edit}
+              </ButtonLink>
+            ) : null}
           </>
         }
       />

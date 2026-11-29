@@ -7,7 +7,7 @@ import { PeriodNav } from "@/components/ui/PeriodNav";
 import { categoryLabel } from "@/content/strings";
 import { formatMonth, istMonth, isMonth, shiftMonth } from "@/lib/dates";
 import { formatCompact, formatMoney } from "@/lib/money";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { getT } from "@/server/lang";
 import { expenseBreakdown } from "@/server/queries/money";
 
@@ -18,7 +18,7 @@ export default async function ExpenseReportPage({
 }: {
   searchParams: Promise<{ month?: string }>;
 }) {
-  await requireAccess("reports.view");
+  const actor = await requireAccess("reports.view");
   const { month: m = "" } = await searchParams;
   const thisMonth = istMonth();
   const month = isMonth(m) ? m : thisMonth;
@@ -30,7 +30,12 @@ export default async function ExpenseReportPage({
         back={{ href: "/reports", label: t.reports.title }}
         title={t.reports.expense}
         sub={`${t.common.total}: ${formatMoney(data.total)}`}
-        actions={<ReportActions t={t} csvHref={`/api/export/expenses?month=${month}`} />}
+        actions={
+          <ReportActions
+            t={t}
+            csvHref={can(actor, "reports.export") ? `/api/export/expenses?month=${month}` : null}
+          />
+        }
       />
       <div className="grid gap-8">
         <PeriodNav

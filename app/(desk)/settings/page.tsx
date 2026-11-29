@@ -33,12 +33,9 @@ export default async function SettingsPage({
 }: {
   searchParams: Promise<{ saved?: string; practice?: string }>;
 }) {
-  const actor = await requireAccess(
-    "settings.manage",
-    "masters.manage",
-    "users.manage",
-    "backup.download",
-  );
+  // Everyone signed in: language, the tour and their own password. Each office section below
+  // shows only with its permission, and loads its data only then.
+  const actor = await requireAccess();
   const show = {
     business: can(actor, "settings.manage"),
     masters: can(actor, "masters.manage"),
@@ -49,7 +46,7 @@ export default async function SettingsPage({
     searchParams,
     getT(),
     getLang(),
-    getSettings(),
+    show.business ? getSettings() : null,
     show.backup ? listBackups() : [],
   ]);
   return (
@@ -69,6 +66,11 @@ export default async function SettingsPage({
           <Section title={t.settings.users}>
             <RowList>
               <RowLink href="/settings/users" title={t.users.title} meta={t.users.help} />
+              <RowLink
+                href="/settings/roles"
+                title={t.rolesEditor.title}
+                meta={t.rolesEditor.help}
+              />
             </RowList>
           </Section>
         ) : null}
@@ -82,7 +84,7 @@ export default async function SettingsPage({
           </Section>
         ) : null}
 
-        {show.business ? (
+        {settings ? (
           <>
             <SettingsForm
               t={{ common: t.common, settings: t.settings, gstModes: t.gstModes }}

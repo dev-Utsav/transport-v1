@@ -235,7 +235,7 @@ export async function cancelChallan(formData: FormData): Promise<void> {
       .where(and(eq(payments.challanId, id), eq(payments.isCancelled, false)))
       .returning({ id: payments.id });
     for (const p of linked)
-      await logChange(tx, "payment", p.id, "cancel", null, {
+      await logChange(tx, "payment", p.id, "cancel", { isCancelled: false }, {
         isCancelled: true,
         reason: `challan ${id}`,
       });

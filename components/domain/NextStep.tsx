@@ -8,9 +8,19 @@ import { formatMoney } from "@/lib/money";
 import { PAY_MODES } from "@/lib/types";
 import { deliverChallan, loadOnTrip } from "@/server/actions/flow";
 
+/** Which of the next step's controls this person may use (their actions check again). */
+export type NextStepAccess = {
+  load: boolean;
+  newTrip: boolean;
+  openTrip: boolean;
+  deliver: boolean;
+  collect: boolean;
+};
+
 /**
  * The one thing to do next with this challan, in words and as the button that does it.
  * Shown at the top of every challan, so the admin never has to work out what comes next.
+ * Someone without the step's permission sees the words only.
  */
 export function NextStep({
   t,
@@ -19,6 +29,7 @@ export function NextStep({
   partyId,
   truckNumber,
   loading,
+  may,
 }: {
   t: Strings;
   next: ChallanNext;
@@ -26,6 +37,7 @@ export function NextStep({
   partyId: number;
   truckNumber: string | null;
   loading: { id: number; toPlace: string; truckNumber: string }[];
+  may: NextStepAccess;
 }) {
   const box = "grid gap-3 rounded-card p-5 shadow-card ring-1 sm:p-6";
   const tone =
@@ -51,6 +63,7 @@ export function NextStep({
         partyId={partyId}
         truckNumber={truckNumber}
         loading={loading}
+        may={may}
       />
     </section>
   );
@@ -63,6 +76,7 @@ function Body({
   partyId,
   truckNumber,
   loading,
+  may,
 }: Parameters<typeof NextStep>[0]) {
   const text = "text-[17px] font-semibold";
   switch (next.kind) {
@@ -70,7 +84,7 @@ function Body({
       return (
         <>
           <p className={text}>{t.next.load}</p>
-          {loading.length ? (
+          {!may.load ? null : loading.length ? (
             <form action={loadOnTrip} className="grid gap-2 sm:flex sm:flex-wrap">
               <input type="hidden" name="ids" value={challanId} />
               {loading.map((trip, i) => (
@@ -88,12 +102,14 @@ function Body({
           ) : (
             <p className="text-ink-2">{t.next.noTrips}</p>
           )}
-          <IntentLink
-            href={`/trips/new?challan=${challanId}`}
-            className="-my-3 py-3 text-[15px] font-semibold text-signal-ink underline-offset-2 hover:underline"
-          >
-            + {t.next.startTrip}
-          </IntentLink>
+          {may.newTrip ? (
+            <IntentLink
+              href={`/trips/new?challan=${challanId}`}
+              className="-my-3 py-3 text-[15px] font-semibold text-signal-ink underline-offset-2 hover:underline"
+            >
+              + {t.next.startTrip}
+            </IntentLink>
+          ) : null}
         </>
       );
     case "wait-dispatch":
@@ -105,12 +121,14 @@ function Body({
               truck: truckNumber ?? "",
             })}
           </p>
-          <IntentLink
-            href={`/trips/${next.tripId}`}
-            className={`${buttonClass("primary")} sm:justify-self-start`}
-          >
-            {t.next.openTrip}
-          </IntentLink>
+          {may.openTrip ? (
+            <IntentLink
+              href={`/trips/${next.tripId}`}
+              className={`${buttonClass("primary")} sm:justify-self-start`}
+            >
+              {t.next.openTrip}
+            </IntentLink>
+          ) : null}
         </>
       );
     case "deliver":
@@ -119,8 +137,10 @@ function Body({
           <p className={text}>{t.next.deliver}</p>
           <form action={deliverChallan} className="flex flex-wrap gap-2">
             <input type="hidden" name="id" value={challanId} />
-            <button className={buttonClass("primary")}>{t.tripFlow.delivered}</button>
-            {next.tripId ? (
+            {may.deliver ? (
+              <button className={buttonClass("primary")}>{t.tripFlow.delivered}</button>
+            ) : null}
+            {next.tripId && may.openTrip ? (
               <IntentLink href={`/trips/${next.tripId}`} className={buttonClass("secondary")}>
                 {t.next.openTrip}
               </IntentLink>
@@ -133,7 +153,7 @@ function Body({
         <>
           <p className={text}>{fill(t.next.collect, { amount: formatMoney(next.due) })}</p>
           <div className="flex flex-wrap gap-2">
-            {PAY_MODES.map((m) => (
+            {(may.collect ? PAY_MODES : []).map((m) => (
               <IntentLink
                 key={m}
                 href={`/payments/new?vendor=${partyId}&challan=${challanId}&mode=${m}`}

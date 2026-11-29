@@ -1,5 +1,7 @@
 import "server-only";
 
+import { sql } from "drizzle-orm";
+
 import { istDay, shiftDay } from "@/lib/dates";
 import { splitGst } from "@/lib/gst";
 import type { ChallanStatus, PayType } from "@/lib/types";
@@ -434,6 +436,9 @@ export async function seedSampleIfEmpty(db: Database): Promise<void> {
 /** Practice desk "Start over": empty every table (children first) and load the sample again. */
 export async function resetSample(db: Database): Promise<void> {
   await db.transaction(async (tx) => {
+    // The history is append-only (drizzle/0003); only this reset of the practice desk may clear
+    // it, and the setting lasts for this transaction alone.
+    await tx.execute(sql`set local transport.audit_purge = 'practice'`);
     for (const table of [
       billPhotos,
       payments,
