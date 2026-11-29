@@ -15,9 +15,10 @@ const ENTRY_SCREENS = ["/", "/more", "/settings"] as const;
  * Opens the practice desk with fresh sample data; with tour=1 the guided tour starts on Home.
  * If the practice database can't open, the person goes back to the screen they came from with a
  * message (never the error screen); the real desk is untouched. The cause goes to the logs.
+ * Admin only: the tour walks every module, which other roles may not hold.
  */
 export async function startPractice(formData: FormData): Promise<void> {
-  await assertCan();
+  await assertCan("users.manage");
   const from = ENTRY_SCREENS.find((p) => p === formData.get("from")) ?? "/";
   try {
     await resetSample(await getPracticeDb());
@@ -35,11 +36,12 @@ export async function startPractice(formData: FormData): Promise<void> {
 }
 
 export async function resetPractice(): Promise<void> {
-  await assertCan();
+  await assertCan("users.manage");
   await resetSample(await getPracticeDb());
   redirect("/", RedirectType.replace);
 }
 
+/** Open to anyone signed in, so nobody is ever stuck on the sample data. */
 export async function leavePractice(): Promise<void> {
   await assertCan();
   (await cookies()).delete(PRACTICE_COOKIE);

@@ -5,7 +5,7 @@ import { TourEntry } from "@/components/domain/TourEntry";
 import { allowedNav, mainNav } from "@/components/layout/nav";
 import { Icon } from "@/components/ui/Icon";
 import { PageHead } from "@/components/ui/PageHead";
-import { requireAccess } from "@/server/auth";
+import { can, requireAccess } from "@/server/auth";
 import { logout } from "@/server/actions/session";
 import { getT } from "@/server/lang";
 
@@ -26,9 +26,12 @@ export default async function MorePage({
   return (
     <>
       <PageHead title={t.nav.more} />
-      <div className="mb-6">
-        <TourEntry t={t} from="/more" failed={practice === "failed"} />
-      </div>
+      {/* The tour walks every module: admin only (server/actions/practice.ts). */}
+      {can(actor, "users.manage") ? (
+        <div className="mb-6">
+          <TourEntry t={t} from="/more" failed={practice === "failed"} />
+        </div>
+      ) : null}
       <ul className="grid gap-2">
         {items.map((item) => (
           <li key={item.href}>

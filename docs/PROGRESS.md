@@ -2,6 +2,18 @@
 
 Newest entry at the top. Rules: `../CLAUDE.md`. Client brief: `Transport Management System Feature Document.docx` (this folder).
 
+## 2026-11-29: the guided tour and practice desk are the admin's (branch `feat/tour-admin-only`)
+
+- **Asked (Utsav):** the tour showed in Settings for every login, but it walks every module (booking, loading, delivery, collecting), which other roles may not hold. Keep it for the admin.
+- **Gate:** `users.manage`, which only the Admin role can hold (`ADMIN_ONLY`, never grantable in Settings → Roles), so "admin" means the same thing everywhere.
+  - Server: `startPractice` and `resetPractice` now `assertCan("users.manage")`. A crafted post from any other role is refused and logged. `leavePractice` stays open to everyone, so nobody is stuck on sample data.
+  - Hidden for others: the tour card on Settings and More, the first-run checklist on Home (business setup plus the tour, all admin work), "Start again" in the practice banner, and the tour overlay. That last one covers someone still holding an old practice cookie, which expires in 12 h.
+- **Tests:**
+  - `practice.test.ts`: office, driver and helper are refused open and reset, with no cookie set. A role with every permission except `users.manage` is refused too. Both failed before the fix.
+  - `action-access.test.ts` now includes the two actions automatically.
+  - `roles.spec.ts`: only admin sees "Take the tour" in Settings.
+- **Checks:** `pnpm check` green (283). E2E roles, practice and tour: 29 passed. The first run had the known phone tour flake (practice spec); the rerun was clean.
+
 ## 2026-11-29: "← Back" after giving advances went to the wrong screen (branch `feat/role-permissions`)
 
 - **Seen (Utsav):** giving an advance, then another, then "← Back": it went to the previous advance screen instead of the main one.

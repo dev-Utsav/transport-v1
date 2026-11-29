@@ -50,7 +50,7 @@ export const PAGES: Route[] = [
   { pattern: /^\/salary\/staff\/\d+$/, anyOf: ["salary.manage"] },
   { pattern: /^\/salary\/\d+$/, anyOf: ["salary.view"] },
   { pattern: /^\/salary\/\d+\/slip$/, anyOf: ["salary.view"] },
-  // Everyone: language, the tour, change password; each office section by its own permission.
+  // Everyone: language and change password; the tour (admin) and each office section by permission.
   { pattern: /^\/settings$/, anyOf: [] },
   { pattern: /^\/settings\/(trucks|drivers)$/, anyOf: ["masters.manage"] },
   { pattern: /^\/settings\/users$/, anyOf: ["users.manage"] },
