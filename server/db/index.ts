@@ -4,13 +4,11 @@ import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
-import { after } from "next/server";
-import type { Sql } from "postgres";
-import { cache } from "react";
+import type { Pool } from "pg";
 
 import {
-  HOLD_AWAKE_MS,
   IDLE_CLOSE_SECONDS,
+  QUERY_TIMEOUT_MS,
   practiceDeskTarget,
   realDeskTarget,
   type DbEnv,
@@ -34,23 +32,8 @@ const handles: Handles = (globalForDb.__tmsDb ??= {});
  * - Not set (local only): embedded PGlite in `.data/` (practice in `.data/practice`).
  */
 export async function getDb(): Promise<Database> {
-  holdAwakeUntilIdle();
   return (await isPracticeRequest()) ? getPracticeDb() : getRealDb();
 }
-
-/**
- * On Vercel, keep this instance awake after the response until its idle connections have
- * closed (lib/db-target.ts, HOLD_AWAKE_MS), so none is left open while the instance is paused.
- * Once per request (React `cache`). Outside a request (scripts, tests) there is nothing to hold.
- */
-const holdAwakeUntilIdle = cache((): void => {
-  if (!process.env.VERCEL) return;
-  try {
-    after(() => new Promise<void>((done) => setTimeout(done, HOLD_AWAKE_MS)));
-  } catch {
-    // Not inside a request: no instance to keep awake.
-  }
-});
 
 /** Integration tests hand in their own in-memory databases (tests/fixtures/db.ts). */
 export function setDatabasesForTest(real: Database, practice: Database): void {
@@ -159,68 +142,82 @@ async function pgliteDb(folder: string): Promise<Database> {
 }
 
 async function postgresDb(target: DbTarget, pgSchema: "public" | "practice"): Promise<Database> {
-  const { drizzle } = await import("drizzle-orm/postgres-js");
-  const postgres = (await import("postgres")).default;
-  // Pool sizes and which pooler each desk uses: lib/db-target.ts. Pipelining stays at postgres.js's
-  // default: 0 breaks every transaction (UNSAFE_TRANSACTION, 2026-11-28; tests/unit/db-target).
-  const client = postgres(target.url, {
-    // Required on the transaction pooler: a prepared statement doesn't survive the transaction.
-    prepare: false,
+  const { drizzle } = await import("drizzle-orm/node-postgres");
+  const { Pool } = await import("pg");
+  const { attachDatabasePool } = await import("@vercel/functions");
+  // Pool sizes and which pooler each desk uses: lib/db-target.ts. `pg` runs one query at a time
+  // per connection and queues the rest in the app, so `Promise.all` on a page is safe.
+  const pool = new Pool({
+    connectionString: target.url,
     max: target.max,
-    // Close idle connections soon; each request stays awake until they have (holdAwakeUntilIdle).
-    idle_timeout: IDLE_CLOSE_SECONDS,
+    // Close idle connections soon; attachDatabasePool keeps the instance awake until they have.
+    idleTimeoutMillis: IDLE_CLOSE_SECONDS * 1000,
     // Recycle each connection every 30 min so a pooler restart never leaves a dead socket for long.
-    max_lifetime: 60 * 30,
-    connect_timeout: 10,
-    connection: {
-      statement_timeout: 15_000,
-      application_name: "transport-desk",
-      // Only the session pooler keeps this for the connection's life; the practice desk relies on
-      // it and checks it below. The real desk uses the default schema (public).
-      ...(pgSchema === "practice" ? { search_path: pgSchema } : {}),
-    },
+    maxLifetimeSeconds: 60 * 30,
+    connectionTimeoutMillis: 10_000,
+    query_timeout: QUERY_TIMEOUT_MS,
+    statement_timeout: QUERY_TIMEOUT_MS,
+    application_name: "transport-desk",
+    // Only the session pooler keeps this for the connection's life; the practice desk relies on
+    // it and checks it below. The real desk uses the default schema (public).
+    ...(pgSchema === "practice" ? { options: `-c search_path=${pgSchema}` } : {}),
   });
+  // An idle connection the pooler drops emits here; unhandled, it would crash the instance.
+  pool.on("error", (err) => {
+    console.warn(`[db] ${pgSchema} idle connection closed: ${err.message}`);
+  });
+  // Keeps the Vercel instance awake after a request until idle connections have closed.
+  attachDatabasePool(pool);
   if (pgSchema === "practice") {
     // Hard stop: practice must never write into the real tables. If the pooler drops the
     // search_path, refuse instead of falling back to public.
-    await client.unsafe("create schema if not exists practice");
-    const [row] = await client<{ schema: string }[]>`select current_schema() as schema`;
-    if (row?.schema !== "practice") {
-      await client.end();
+    await pool.query("create schema if not exists practice");
+    const { rows } = await pool.query<{ schema: string | null }>(
+      "select current_schema() as schema",
+    );
+    if (rows[0]?.schema !== "practice") {
+      await pool.end();
       throw new Error(
         "Practice desk unavailable: the database connection ignored search_path=practice.",
       );
     }
-    await migratePracticeSchema(client);
+    await migratePracticeSchema(pool);
   }
-  return drizzle({ client, schema });
+  return drizzle({ client: pool, schema });
 }
 
 /**
  * Applies drizzle/ migrations inside the `practice` schema. Drizzle's SQL names "public" in
  * foreign keys, so those references are rewritten; applied tags are tracked in practice itself.
  */
-async function migratePracticeSchema(client: Sql): Promise<void> {
+async function migratePracticeSchema(pool: Pool): Promise<void> {
   const folder = path.join(process.cwd(), "drizzle");
   const journal: { entries: { tag: string }[] } = JSON.parse(
     readFileSync(path.join(folder, "meta", "_journal.json"), "utf8"),
   );
-  await client.unsafe("create table if not exists practice.__applied (tag text primary key)");
-  const done = new Set(
-    (await client<{ tag: string }[]>`select tag from practice.__applied`).map((r) => r.tag),
-  );
+  await pool.query("create table if not exists practice.__applied (tag text primary key)");
+  const applied = await pool.query<{ tag: string }>("select tag from practice.__applied");
+  const done = new Set(applied.rows.map((r) => r.tag));
   for (const { tag } of journal.entries) {
     if (done.has(tag)) continue;
     const sql = readFileSync(path.join(folder, `${tag}.sql`), "utf8").replaceAll(
       '"public".',
       '"practice".',
     );
-    await client.begin(async (tx) => {
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
       for (const statement of sql.split("--> statement-breakpoint")) {
-        if (statement.trim()) await tx.unsafe(statement);
+        if (statement.trim()) await client.query(statement);
       }
-      await tx.unsafe("insert into practice.__applied (tag) values ($1)", [tag]);
-    });
+      await client.query("insert into practice.__applied (tag) values ($1)", [tag]);
+      await client.query("commit");
+    } catch (err) {
+      await client.query("rollback");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 }
 

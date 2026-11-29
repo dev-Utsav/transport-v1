@@ -2,6 +2,21 @@
 
 Newest entry at the top. Rules: `../CLAUDE.md`. Client brief: `Transport Management System Feature Document.docx` (this folder).
 
+## 2026-11-29: Home, New challan, trips hang 300 s on live; the live desks move to node-postgres (`pg`) (branch `fix/transactions-session-errors`)
+
+- **Seen on live (Vercel logs, Utsav):** `/`, `/challans/new`, `/trips/1`, `/challans`, `/login` → "Task timed out after 300 seconds"; the same instances logged `[db] real desk ready in 58–166 ms`. Booking a challan still worked.
+- **Cause (reproduced on staging, transaction pooler 6543):** the open point from 2026-11-28. Home runs ~13 reads at once (`flowCounts`, `daySummary`, `setupState`, …) on a pool of 3; postgres.js pipelines them and Supavisor loses replies. postgres.js, 15 parallel reads, max 3: round 1 6/15, then 0/15, and the transaction after it hung too. A stuck connection blocks every later request on that instance (Fluid reuses it), so the whole desk stops. A save works because a transaction holds one connection and runs its queries one by one. Not other users' sessions: logins are cookies and hold no connection.
+- **Fix:** `server/db/index.ts` uses `pg` (`drizzle-orm/node-postgres`) for both live desks. `pg` sends one query at a time per connection and queues the rest in the app. Same probe with `pg`, max 5: 15/15 ×5 rounds and 40/40 ×3, every transaction ok.
+  - Real desk pool `max 5` (was 3, Utsav's call); practice stays 1 on the session pooler, `search_path` now sent as `options: -c search_path=practice` (checked on staging: honoured; the `current_schema()` hard stop stays).
+  - `query_timeout` 15 s (`QUERY_TIMEOUT_MS`, `lib/db-target.ts`): measured by the client, so a lost reply fails instead of waiting 300 s. A failed read's connection is thrown away; a transaction's goes back and is closed after 5 s idle.
+  - `attachDatabasePool` (@vercel/functions) replaces the hand-made `holdAwakeUntilIdle`/`HOLD_AWAKE_MS`. `pool.on("error")` logs a dropped idle connection instead of crashing the instance.
+  - Reads stay as single statements, not wrapped in BEGIN…COMMIT: on the transaction pooler each one already is its own transaction and gives its connection back when it ends; wrapping adds two round trips and holds the connection longer. Writes run in transactions as before (§5).
+  - postgres.js stays only for `scripts/migrate.ts` (session pooler, advisory lock).
+- **Tests:** `tests/unit/db-target.test.ts` (pool 5, `pg` driver + `query_timeout`, `attachDatabasePool`; fail on the old code). `pnpm check` green (177).
+- **Verified on staging with the production build on `pg`** (local `next start`, no `.env` file loaded, transaction pooler): 5 bursts of 8 pages at once (`/`, `/challans/new`, `/trips/1`, `/challans`, `/settings`, `/reports`, `/gst`, `/vendors`) all 200 in 0.7–0.9 s; after 8 s and 20 s idle 200 in ~1 s; a no-JS challan booking in ~1 s; practice desk opens and serves pages.
+- **Local note:** after `pnpm add` the build failed on `/_global-error` (`useContext` of null) and later vitest failed in every `describe` (stale `node_modules/.vitest-cache`). `pnpm install --frozen-lockfile` and deleting the cache fixed both; same lockfile. Likely OneDrive and pnpm's links.
+- **To do:** deploy, then open Home, New challan and a trip on several phones at once; filter the Vercel logs for `timed out` and `[db]`.
+
 ## 2026-11-28 (night): every save on live failed after PR #4; Change password "Something went wrong" (branch `fix/transactions-session-errors`)
 
 - **Seen on live (Utsav):** Change password → "Something went wrong" right after PR #4 was deployed by hand.

@@ -6,11 +6,12 @@
  * server connection, 15 in all. Vercel starts a new instance per burst of requests, each with its
  * own pool, so a few instances used every slot and the rest failed with EMAXCONNSESSION
  * (2026-11-27). The transaction pooler (DATABASE_POOL_URL, port 6543) lends a server connection
- * only for one transaction, so many instances share the same 15.
+ * only for one transaction (a lone query is its own transaction), so many instances share the
+ * same 15.
  *
- * - Real desk: transaction pooler. It needs nothing from a session (plain queries and
- *   BEGIN…COMMIT; `prepare: false` because prepared statements don't survive between
- *   transactions).
+ * - Real desk: transaction pooler, through node-postgres (`pg`). It needs nothing from a session
+ *   (plain queries and BEGIN…COMMIT, unnamed statements). `pg` sends one query at a time per
+ *   connection; postgres.js pipelined them and Supavisor lost replies (300 s hangs, 2026-11-29).
  * - Practice desk: session pooler. It depends on `search_path=practice` for the whole connection,
  *   which a transaction pooler doesn't keep. One connection: it is rarely used.
  * - Migrations (scripts/migrate.ts) also stay on DATABASE_URL: they hold an advisory lock.
@@ -55,7 +56,7 @@ function sessionPoolerUrl(url: string, poolUrl: string | undefined): string {
 }
 
 export function realDeskTarget(env: DbEnv): DbTarget | null {
-  if (env.DATABASE_POOL_URL) return { url: env.DATABASE_POOL_URL, mode: "transaction", max: 3 };
+  if (env.DATABASE_POOL_URL) return { url: env.DATABASE_POOL_URL, mode: "transaction", max: 5 };
   if (!env.DATABASE_URL) return null; // local: embedded PGlite
   return withoutPoolUrl(env, env.DATABASE_URL);
 }
@@ -66,22 +67,23 @@ export function realDeskTarget(env: DbEnv): DbTarget | null {
  */
 function withoutPoolUrl(env: DbEnv, sessionUrl: string): DbTarget {
   void env;
-  return { url: sessionUrl, mode: "session", max: 3 };
+  return { url: sessionUrl, mode: "session", max: 5 };
 }
 
 /**
- * Idle connections close after this many seconds (postgres.js `idle_timeout`).
+ * Idle connections close after this many seconds (`pg` `idleTimeoutMillis`).
  *
  * Vercel pauses an instance between requests. A paused instance can't run that timer, so its
  * connections stayed open, the pooler dropped them, and the next request's queries waited on
- * dead sockets: 10-19 s clicks and pages hanging for minutes (2026-11-27).
+ * dead sockets: 10-19 s clicks and pages hanging for minutes (2026-11-27). `attachDatabasePool`
+ * (@vercel/functions) keeps the instance awake after each request until they have closed.
  */
 export const IDLE_CLOSE_SECONDS = 5;
 
 /**
- * How long each request keeps its instance awake after it answers (`after()`, which is
- * `waitUntil` on Vercel): until the idle connections have closed, so no connection is ever left
- * open while the instance is paused. Same idea as `attachDatabasePool` in @vercel/functions,
- * which doesn't support postgres.js.
+ * A query whose reply hasn't come after this long fails (`pg` `query_timeout`, measured in the
+ * app). The `statement_timeout` startup parameter is ignored through the transaction pooler, and
+ * a reply lost in the pooler isn't running in Postgres anyway, so only the client can end the
+ * wait. A failed read's connection is thrown away; a transaction's is closed when idle.
  */
-export const HOLD_AWAKE_MS = (IDLE_CLOSE_SECONDS + 1) * 1000;
+export const QUERY_TIMEOUT_MS = 15_000;

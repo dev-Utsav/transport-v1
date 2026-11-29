@@ -10,7 +10,7 @@ describe("database targets (EMAXCONNSESSION fix, 2026-11-27)", () => {
     expect(realDeskTarget({ DATABASE_URL: session, DATABASE_POOL_URL: pool })).toEqual({
       url: pool,
       mode: "transaction",
-      max: 3,
+      max: 5,
     });
   });
 
@@ -29,29 +29,37 @@ describe("database targets (EMAXCONNSESSION fix, 2026-11-27)", () => {
 });
 
 describe("no connection left open while Vercel pauses an instance (slow clicks, 2026-11-27)", () => {
-  it("each request stays awake past the idle close, by a margin", async () => {
-    const { HOLD_AWAKE_MS, IDLE_CLOSE_SECONDS } = await import("@/lib/db-target");
-    expect(HOLD_AWAKE_MS).toBeGreaterThanOrEqual(IDLE_CLOSE_SECONDS * 1000 + 500);
+  it("idle connections close soon", async () => {
+    const { IDLE_CLOSE_SECONDS } = await import("@/lib/db-target");
     // Short, so a quiet instance doesn't run (and bill) for long after each burst.
     expect(IDLE_CLOSE_SECONDS).toBeLessThanOrEqual(10);
   });
 
-  it("the database module holds every request awake and uses the shared idle close", async () => {
+  it("the pool closes idle connections and keeps the instance awake until it has", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync("server/db/index.ts", "utf8");
-    expect(src).toMatch(/idle_timeout:\s*IDLE_CLOSE_SECONDS/);
-    expect(src).toMatch(/holdAwakeUntilIdle\(\)/);
+    expect(src).toMatch(/idleTimeoutMillis:\s*IDLE_CLOSE_SECONDS \* 1000/);
+    expect(src).toMatch(/attachDatabasePool\(pool\)/);
   });
 });
 
-describe("transactions work on the live driver (every save failed, 2026-11-28)", () => {
-  // max_pipeline: 0 (PR #4) skips postgres.js's onexecute, so sql.begin never reserves its
-  // connection and every transaction rejects with UNSAFE_TRANSACTION (reproduced on staging).
-  // The integrated tests run on PGlite, not postgres.js, so they can't see it: keep the default.
-  it("the database module leaves postgres.js's pipelining at its default", async () => {
+describe("pages with many reads at once don't hang on the transaction pooler (300 s, 2026-11-29)", () => {
+  // postgres.js pipelined Home's ~13 parallel reads onto 3 connections and Supavisor lost replies:
+  // on staging 6/15 then 0/15 reads, and every later query on the instance waited too. pg sends
+  // one query at a time per connection: 40/40 parallel reads, every round. Its tuning can't be
+  // changed (max_pipeline 0 broke every transaction, 2026-11-28), so the live driver is pg.
+  it("the live desks use node-postgres, with a timeout the client enforces", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync("server/db/index.ts", "utf8");
-    expect(src).not.toMatch(/max_pipeline/);
+    expect(src).toMatch(/import\("drizzle-orm\/node-postgres"\)/);
+    expect(src).not.toMatch(/import\("postgres"\)|drizzle-orm\/postgres-js/);
+    expect(src).toMatch(/query_timeout:\s*QUERY_TIMEOUT_MS/);
+  });
+
+  it("a lost reply fails well inside Vercel's 300 s", async () => {
+    const { QUERY_TIMEOUT_MS } = await import("@/lib/db-target");
+    expect(QUERY_TIMEOUT_MS).toBeGreaterThan(0);
+    expect(QUERY_TIMEOUT_MS).toBeLessThanOrEqual(30_000);
   });
 });
 
